@@ -1080,7 +1080,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.4.0.0"
+        $data["AppVersion"]     = "7.5.0.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -1682,7 +1682,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.4 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.5 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -2114,7 +2114,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.4.0.0"
+$script:AppVersion = "7.5.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -2462,6 +2462,28 @@ function Toggle-SystemHudOverlay {
             </Grid>
             <ProgressBar x:Name="PrgHudDrive" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1E293B" Foreground="#FBBF24" BorderThickness="0" Margin="0,0,0,8"/>
 
+            <!-- 실시간 네트워크 속도 & 듀얼 스파크라인 그래프 -->
+            <Grid Margin="0,0,0,3">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="네트워크" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold"/>
+                    <TextBlock Text=" (↓" Foreground="#38BDF8" FontSize="10" FontWeight="Bold"/>
+                    <TextBlock Text="·" Foreground="#64748B" FontSize="10"/>
+                    <TextBlock Text="↑)" Foreground="#F472B6" FontSize="10" FontWeight="Bold"/>
+                </StackPanel>
+                <TextBlock x:Name="TxtHudNet" Text="↓ 0.0 KB/s  ↑ 0.0 KB/s" HorizontalAlignment="Right" Foreground="#E2E8F0" FontSize="10.5" FontWeight="Bold"/>
+            </Grid>
+            <Border Background="#801E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="4,3" Margin="0,0,0,8">
+                <Grid>
+                    <Canvas x:Name="CvsHudNetGraph" Width="242" Height="38" ClipToBounds="True">
+                        <Line X1="0" Y1="13" X2="242" Y2="13" Stroke="#334155" StrokeThickness="0.7" StrokeDashArray="2 3"/>
+                        <Line X1="0" Y1="26" X2="242" Y2="26" Stroke="#334155" StrokeThickness="0.7" StrokeDashArray="2 3"/>
+                        <Polyline x:Name="PlHudNetTx" Stroke="#F472B6" StrokeThickness="1.3" StrokeLineJoin="Round"/>
+                        <Polyline x:Name="PlHudNetRx" Stroke="#38BDF8" StrokeThickness="1.7" StrokeLineJoin="Round"/>
+                    </Canvas>
+                    <TextBlock x:Name="TxtHudNetScale" Text="100 KB/s" HorizontalAlignment="Right" VerticalAlignment="Top" Foreground="#64748B" FontSize="8.5" FontWeight="SemiBold" Margin="0,-1,2,0"/>
+                </Grid>
+            </Border>
+
             <!-- 하단 요약 (프로세스 수 · 가동 시간 · 투명도) -->
             <Border Background="#991E293B" CornerRadius="6" Padding="8,5" Margin="0,0,0,6">
                 <Grid>
@@ -2504,9 +2526,18 @@ function Toggle-SystemHudOverlay {
         TxtRam     = $hudWin.FindName("TxtHudRam")
         PrgRam     = $hudWin.FindName("PrgHudRam")
         TxtDrvLbl  = $hudWin.FindName("TxtHudDriveLabel")
-        TxtDrv     = $hudWin.FindName("TxtHudDrive")
-        PrgDrv     = $hudWin.FindName("PrgHudDrive")
-        TxtMeta    = $hudWin.FindName("TxtHudMeta")
+        TxtDrv       = $hudWin.FindName("TxtHudDrive")
+        PrgDrv       = $hudWin.FindName("PrgHudDrive")
+        TxtNet       = $hudWin.FindName("TxtHudNet")
+        TxtNetScale  = $hudWin.FindName("TxtHudNetScale")
+        PlNetRx      = $hudWin.FindName("PlHudNetRx")
+        PlNetTx      = $hudWin.FindName("PlHudNetTx")
+        NetRxHist    = (New-Object System.Collections.ArrayList)
+        NetTxHist    = (New-Object System.Collections.ArrayList)
+        NetPrevRx    = [long]-1
+        NetPrevTx    = [long]-1
+        NetPrevTime  = [DateTime]::UtcNow
+        TxtMeta      = $hudWin.FindName("TxtHudMeta")
         TxtOp      = $hudWin.FindName("TxtHudOpacity")
         BtnOpDown  = $hudWin.FindName("BtnHudOpDown")
         BtnOpUp    = $hudWin.FindName("BtnHudOpUp")
@@ -2583,6 +2614,10 @@ function Toggle-SystemHudOverlay {
     })
 
     $ctx.TxtDrvLbl.Text = "$($env:SystemDrive) 드라이브"
+    for ($hi = 0; $hi -lt 30; $hi++) {
+        [void]$ctx.NetRxHist.Add([double]0)
+        [void]$ctx.NetTxHist.Add([double]0)
+    }
 
     # 드래그 이동 지원 ($s.Tag 사용으로 ps2exe 스코프 완전 독립)
     $hudWin.Add_MouseLeftButtonDown({
@@ -2675,6 +2710,73 @@ function Toggle-SystemHudOverlay {
             $drvHex = if ($drvUsedPct -ge 90) { "#EF4444" } elseif ($drvUsedPct -ge 80) { "#F59E0B" } else { "#FBBF24" }
             $drvBrush = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString($drvHex))
             $c.TxtDrv.Foreground = $drvBrush; $c.PrgDrv.Foreground = $drvBrush
+
+            # 실시간 네트워크 송수신 속도 측정 및 듀얼 스파크라인 그래프 갱신
+            try {
+                [long]$sumRx = 0
+                [long]$sumTx = 0
+                $nics = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
+                foreach ($ni in $nics) {
+                    if ($ni.OperationalStatus -eq [System.Net.NetworkInformation.OperationalStatus]::Up -and
+                        $ni.NetworkInterfaceType -ne [System.Net.NetworkInformation.NetworkInterfaceType]::Loopback -and
+                        $ni.NetworkInterfaceType -ne [System.Net.NetworkInformation.NetworkInterfaceType]::Tunnel) {
+                        try {
+                            $st = $ni.GetIPv4Statistics()
+                            $sumRx += [long]$st.BytesReceived
+                            $sumTx += [long]$st.BytesSent
+                        } catch {}
+                    }
+                }
+                $nowUtc = [DateTime]::UtcNow
+                [double]$rxBps = 0
+                [double]$txBps = 0
+                if ($c.NetPrevRx -ge 0) {
+                    $dtSec = ($nowUtc - $c.NetPrevTime).TotalSeconds
+                    if ($dtSec -gt 0.1) {
+                        $dRx = $sumRx - $c.NetPrevRx
+                        $dTx = $sumTx - $c.NetPrevTx
+                        if ($dRx -gt 0) { $rxBps = $dRx / $dtSec }
+                        if ($dTx -gt 0) { $txBps = $dTx / $dtSec }
+                    }
+                }
+                $c.NetPrevRx   = $sumRx
+                $c.NetPrevTx   = $sumTx
+                $c.NetPrevTime = $nowUtc
+
+                if ($c.NetRxHist.Count -ge 30) { $c.NetRxHist.RemoveAt(0) }
+                if ($c.NetTxHist.Count -ge 30) { $c.NetTxHist.RemoveAt(0) }
+                [void]$c.NetRxHist.Add($rxBps)
+                [void]$c.NetTxHist.Add($txBps)
+
+                $fmtNet = {
+                    param([double]$bps)
+                    if ($bps -ge 1048576) { return ("{0:N1} MB/s" -f ($bps / 1048576)) }
+                    elseif ($bps -ge 1024) { return ("{0:N1} KB/s" -f ($bps / 1024)) }
+                    else { return ("{0:N0} B/s" -f $bps) }
+                }
+                $c.TxtNet.Text = ("↓ {0}  ↑ {1}" -f (& $fmtNet $rxBps), (& $fmtNet $txBps))
+
+                [double]$maxBps = 102400.0
+                foreach ($v in $c.NetRxHist) { if ($v -gt $maxBps) { $maxBps = $v } }
+                foreach ($v in $c.NetTxHist) { if ($v -gt $maxBps) { $maxBps = $v } }
+                $c.TxtNetScale.Text = (& $fmtNet $maxBps)
+
+                $gW = 242.0
+                $gH = 36.0
+                $nPts = $c.NetRxHist.Count
+                $stepX = if ($nPts -gt 1) { $gW / ($nPts - 1) } else { $gW }
+                $rxPts = New-Object System.Windows.Media.PointCollection
+                $txPts = New-Object System.Windows.Media.PointCollection
+                for ($pi = 0; $pi -lt $nPts; $pi++) {
+                    $px = [Math]::Round($pi * $stepX, 1)
+                    $ry = [Math]::Round($gH - ([Math]::Min(1.0, $c.NetRxHist[$pi] / $maxBps) * ($gH - 3.0)) + 1.0, 1)
+                    $ty = [Math]::Round($gH - ([Math]::Min(1.0, $c.NetTxHist[$pi] / $maxBps) * ($gH - 3.0)) + 1.0, 1)
+                    $rxPts.Add((New-Object System.Windows.Point($px, $ry)))
+                    $txPts.Add((New-Object System.Windows.Point($px, $ty)))
+                }
+                $c.PlNetRx.Points = $rxPts
+                $c.PlNetTx.Points = $txPts
+            } catch {}
 
             $procCnt = (Get-Process -ErrorAction SilentlyContinue).Count
             $upSpan = [TimeSpan]::FromMilliseconds([Environment]::TickCount -band 0x7FFFFFFF)
