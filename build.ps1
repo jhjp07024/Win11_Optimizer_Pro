@@ -7,10 +7,10 @@
 .EXAMPLE
     .\build.ps1                 # 번들링 + 검증 + Win11_Optimizer_Pro.exe 빌드
     .\build.ps1 -SkipExe        # 번들링 + 검증만 수행 (ps2exe 생략)
-    .\build.ps1 -Version 7.1.0.0
+    .\build.ps1 -Version 7.2.0.0
 #>
 param(
-    [string]$Version = "7.1.0.0",
+    [string]$Version = "7.2.0.0",
     [switch]$SkipExe,
     [switch]$PublishRelease,
     [string]$ReleaseNotes = ""
@@ -135,7 +135,7 @@ Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process -Force
 Import-Module ps2exe -Force
 Invoke-ps2exe -inputFile $BundlePath -outputFile $ExePath -iconFile $IconPath `
     -noConsole -STA -requireAdmin -x64 `
-    -title "Windows 11 초기 환경 최적화 툴 Pro" -version $Version
+    -title "Windows 초기 환경 최적화 (v$Version)" -version $Version
 
 $exeInfo = Get-Item $ExePath
 $sha256 = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToUpperInvariant()

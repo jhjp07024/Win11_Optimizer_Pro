@@ -1076,7 +1076,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.1.0.0"
+        $data["AppVersion"]     = "7.2.0.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -1558,7 +1558,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.1 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.2 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -1987,9 +1987,11 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.1.0.0"
+$script:AppVersion = "7.2.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
+$TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
+if ($null -ne $TxtHeaderTitle) { $TxtHeaderTitle.Text = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
 
 function ConvertTo-ComparableVersion([string]$VerText) {
     if ([string]::IsNullOrWhiteSpace($VerText)) { return [Version]"0.0.0.0" }
