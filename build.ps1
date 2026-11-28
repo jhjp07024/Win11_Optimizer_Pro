@@ -149,8 +149,12 @@ if ($PublishRelease) {
     $ghExe = "C:\Program Files\GitHub CLI\gh.exe"
     if (-not (Test-Path $ghExe)) { $ghExe = "gh" }
     $tag = "v$Version"
-    $existingRel = & $ghExe release view $tag 2>$null
-    if ($LASTEXITCODE -eq 0) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $existingRel = & $ghExe release view $tag 2>&1
+    $relExists = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevEap
+    if ($relExists) {
         & $ghExe release upload $tag $ExePath $shaPath --clobber
     } else {
         if ([string]::IsNullOrWhiteSpace($ReleaseNotes)) {
