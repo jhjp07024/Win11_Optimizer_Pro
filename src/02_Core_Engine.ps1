@@ -1607,7 +1607,7 @@ $window.Add_Closing({
         <TextBlock Text="프로그램을 어떻게 종료하시겠습니까?" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,4"/>
         <TextBlock Text="트레이나 HUD만 유지하면 언제든 메인 창을 다시 열 수 있습니다." FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,14"/>
 
-        <Button x:Name="BtnExitHudOnly" Content="HUD만 유지 (메인 창 숨기기)" Height="36" Margin="0,0,0,7"
+        <Button x:Name="BtnExitHudOnly" Content="HUD만 유지 (메인 완전 종료)" Height="36" Margin="0,0,0,7"
                 Background="#0284C7" Foreground="White" FontSize="12.5" FontWeight="Bold" BorderThickness="0"/>
         <Button x:Name="BtnExitToTray" Content="시스템 트레이로 숨기기" Height="34" Margin="0,0,0,7"
                 Background="#4F46E5" Foreground="White" FontSize="12" FontWeight="Bold" BorderThickness="0"/>
@@ -1648,14 +1648,20 @@ $window.Add_Closing({
     }
 
     if ($exitRes.Action -eq "HudOnly") {
-        $e.Cancel = $true
-        $trayObj = Ensure-SystemTrayIcon
-        if ($null -ne $trayObj) { $trayObj.Visible = $true }
-        if ($null -eq $SyncHash.HudWindow -or (-not $SyncHash.HudWindow.IsVisible)) {
-            Toggle-SystemHudOverlay
+        # 독립 -HudOnly 프로세스를 새로 실행하고 현재 메인 프로그램은 완전 종료 (메모리·트레이 해제)
+        try {
+            $curProc = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+            if ($curProc -match 'Win11_Optimizer_Pro\.exe$') {
+                Start-Process -FilePath $curProc -ArgumentList "-HudOnly" -WorkingDirectory (Split-Path -Path $curProc -Parent)
+            } else {
+                $guiPs1 = Join-Path $ScriptDir "Win11_Optimizer_GUI.ps1"
+                Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$guiPs1`" -HudOnly" -WorkingDirectory $ScriptDir
+            }
+            Write-UiLog "[HUD 유지] 독립 HUD 프로세스를 실행하고 메인 프로그램을 완전 종료합니다."
+        } catch {
+            Write-UiLog "[오류] 독립 HUD 실행 실패: $($_.Exception.Message)"
         }
-        $sender.Hide()
-        Write-UiLog "[HUD 유지] 메인 창을 숨기고 반투명 HUD 위젯만 유지합니다."
+        $SyncHash.ForceExit = $true
     } elseif ($exitRes.Action -eq "Tray") {
         $e.Cancel = $true
         $trayObj = Ensure-SystemTrayIcon
