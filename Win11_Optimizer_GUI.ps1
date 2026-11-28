@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.5 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.6 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -293,7 +293,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v7.5.0.0)"
+        Title="Windows 초기 환경 최적화 (v7.6.0.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -875,7 +875,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.5.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.6.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3035,7 +3035,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.5.0.0"
+        $data["AppVersion"]     = "7.6.0.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -3552,11 +3552,66 @@ $window.Add_Closing({
         return
     }
 
-    $closeChoice = [System.Windows.MessageBox]::Show(
-        "프로그램을 어떻게 종료하시겠습니까?`n`n• [예(Yes)] 시스템 트레이로 숨기기 (백그라운드 · HUD 유지)`n• [아니오(No)] 프로그램 완전 종료`n• [취소(Cancel)] 창 유지",
-        "종료 방식 선택", "YesNoCancel", "Question"
-    )
-    if ($closeChoice -eq "Yes") {
+    [xml]$exitXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="종료 방식 선택"
+        Width="390" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
+    <StackPanel Margin="18">
+        <TextBlock Text="프로그램을 어떻게 종료하시겠습니까?" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,4"/>
+        <TextBlock Text="트레이나 HUD만 유지하면 언제든 메인 창을 다시 열 수 있습니다." FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,14"/>
+
+        <Button x:Name="BtnExitHudOnly" Content="HUD만 유지 (메인 창 숨기기)" Height="36" Margin="0,0,0,7"
+                Background="#0284C7" Foreground="White" FontSize="12.5" FontWeight="Bold" BorderThickness="0"/>
+        <Button x:Name="BtnExitToTray" Content="시스템 트레이로 숨기기" Height="34" Margin="0,0,0,7"
+                Background="#4F46E5" Foreground="White" FontSize="12" FontWeight="Bold" BorderThickness="0"/>
+        <Button x:Name="BtnExitFull" Content="프로그램 완전 종료" Height="34" Margin="0,0,0,10"
+                Background="#DC2626" Foreground="White" FontSize="12" FontWeight="Bold" BorderThickness="0"/>
+        <Button x:Name="BtnExitCancel" Content="취소" Height="30"
+                Background="{DynamicResource BrushControlBg}" Foreground="{DynamicResource BrushTextPrimary}" FontSize="11.5" FontWeight="SemiBold" BorderThickness="0"/>
+    </StackPanel>
+</Window>
+"@
+    $exitRes = @{ Action = "Cancel" }
+    try {
+        $exitRdr = New-Object System.Xml.XmlNodeReader $exitXaml
+        $exitDlg = [Windows.Markup.XamlReader]::Load($exitRdr)
+        $exitDlg.Owner = $sender
+        Apply-WindowTheme $exitDlg
+        $exitCtx = @{ Dlg = $exitDlg; Res = $exitRes }
+        foreach ($pair in @(
+            @("BtnExitHudOnly", "HudOnly"),
+            @("BtnExitToTray",  "Tray"),
+            @("BtnExitFull",    "Exit"),
+            @("BtnExitCancel",  "Cancel")
+        )) {
+            $b = $exitDlg.FindName($pair[0])
+            if ($null -ne $b) {
+                $b.Tag = @{ Dlg = $exitDlg; Res = $exitRes; Val = $pair[1] }
+                $b.Add_Click({
+                    param($s, $ev)
+                    $c = $s.Tag
+                    $c.Res.Action = $c.Val
+                    $c.Dlg.Close()
+                })
+            }
+        }
+        $exitDlg.ShowDialog() | Out-Null
+    } catch {
+        $exitRes.Action = "Cancel"
+    }
+
+    if ($exitRes.Action -eq "HudOnly") {
+        $e.Cancel = $true
+        $trayObj = Ensure-SystemTrayIcon
+        if ($null -ne $trayObj) { $trayObj.Visible = $true }
+        if ($null -eq $SyncHash.HudWindow -or (-not $SyncHash.HudWindow.IsVisible)) {
+            Toggle-SystemHudOverlay
+        }
+        $sender.Hide()
+        Write-UiLog "[HUD 유지] 메인 창을 숨기고 반투명 HUD 위젯만 유지합니다."
+    } elseif ($exitRes.Action -eq "Tray") {
         $e.Cancel = $true
         $trayObj = Ensure-SystemTrayIcon
         if ($null -ne $trayObj) {
@@ -3565,7 +3620,7 @@ $window.Add_Closing({
         }
         $sender.Hide()
         Write-UiLog "[트레이] 메인 창을 시스템 트레이로 숨겼습니다."
-    } elseif ($closeChoice -eq "No") {
+    } elseif ($exitRes.Action -eq "Exit") {
         $SyncHash.ForceExit = $true
     } else {
         $e.Cancel = $true
@@ -3637,7 +3692,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.5 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.6 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -4069,7 +4124,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.5.0.0"
+$script:AppVersion = "7.6.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
