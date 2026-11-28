@@ -293,7 +293,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 11 초기 환경 최적화 · PC 유지보수 · 백업 올인원 도구 (v7.1 Pro)"
+        Title="Windows 초기 환경 최적화 (v7.1.0.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -3932,6 +3932,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 $script:AppVersion = "7.1.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
+if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
 
 function ConvertTo-ComparableVersion([string]$VerText) {
     if ([string]::IsNullOrWhiteSpace($VerText)) { return [Version]"0.0.0.0" }

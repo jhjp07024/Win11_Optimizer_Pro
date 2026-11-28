@@ -1989,6 +1989,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 $script:AppVersion = "7.1.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
+if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
 
 function ConvertTo-ComparableVersion([string]$VerText) {
     if ([string]::IsNullOrWhiteSpace($VerText)) { return [Version]"0.0.0.0" }
