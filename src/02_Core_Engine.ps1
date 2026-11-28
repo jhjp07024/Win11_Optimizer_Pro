@@ -1,0 +1,2250 @@
+# ==============================================================================
+# 모듈 02: WPF 컨트롤 바인딩 · 로그 엔진 · 비동기 Runspace · 설정 · 실시간 모니터
+# ==============================================================================
+# 3. XAML 로드 및 안전한 컨트롤 바인딩 헬퍼
+$reader = (New-Object System.Xml.XmlNodeReader $xaml)
+$window = [Windows.Markup.XamlReader]::Load($reader)
+
+function Get-Ctrl($name) {
+    $ctrl = $window.FindName($name)
+    if ($null -eq $ctrl) {
+        throw "UI 컨트롤 '$name'을(를) 찾을 수 없습니다. XAML 정의를 확인해 주세요."
+    }
+    return $ctrl
+}
+
+try {
+    $currentExePath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    $localIcoPath = Join-Path $ScriptDir "optimizer.ico"
+    $extractedIcon = $null
+
+    if ($currentExePath -match "\.exe$" -and ($currentExePath -notmatch "powershell\.exe$" -and $currentExePath -notmatch "pwsh\.exe$")) {
+        $extractedIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($currentExePath)
+    } elseif (Test-Path $localIcoPath) {
+        $extractedIcon = New-Object System.Drawing.Icon($localIcoPath)
+    }
+
+    if ($extractedIcon) {
+        $window.Icon = [System.Windows.Interop.Imaging]::CreateBitmapSourceFromHIcon(
+            $extractedIcon.Handle,
+            [System.Windows.Int32Rect]::Empty,
+            [System.Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions()
+        )
+    }
+} catch {}
+
+# 4. Thread-Safe UI 공유 상태 해시테이블 (모든 실행 버튼 참조 포함)
+$SyncHash = [hashtable]::Synchronized(@{
+    Window                = $window
+    TxtLog                = (Get-Ctrl "TxtLog")
+    ChkFilterErrorLog     = (Get-Ctrl "ChkFilterErrorLog")
+    TxtStatusStep         = (Get-Ctrl "TxtStatusStep")
+    PrgMain               = (Get-Ctrl "PrgMain")
+    TxtProgressPct        = (Get-Ctrl "TxtProgressPct")
+    BtnCancelTask         = (Get-Ctrl "BtnCancelTask")
+    BtnApply              = (Get-Ctrl "BtnApply")
+    BtnInstallDrivers     = (Get-Ctrl "BtnInstallDrivers")
+    BtnSetupAmd60fps      = (Get-Ctrl "BtnSetupAmd60fps")
+    BtnInstallApps        = (Get-Ctrl "BtnInstallApps")
+    BtnRestore            = (Get-Ctrl "BtnRestore")
+    BtnScanInstalledApps  = (Get-Ctrl "BtnScanInstalledApps")
+    BtnRunMaintenance     = (Get-Ctrl "BtnRunMaintenance")
+    BtnRunFullDiag        = (Get-Ctrl "BtnRunFullDiag")
+    BtnScanCleanupSize    = (Get-Ctrl "BtnScanCleanupSize")
+    BtnScanWingetUpgrades = (Get-Ctrl "BtnScanWingetUpgrades")
+    BtnManageStartup      = (Get-Ctrl "BtnManageStartup")
+    BtnServiceManager     = (Get-Ctrl "BtnServiceManager")
+    BtnDiagSsdHealth      = (Get-Ctrl "BtnDiagSsdHealth")
+    BtnDiagStorage        = (Get-Ctrl "BtnDiagStorage")
+    BtnDiagCrashLog       = (Get-Ctrl "BtnDiagCrashLog")
+    BtnDiagBattery        = (Get-Ctrl "BtnDiagBattery")
+    BtnPreFormatFullBackup   = (Get-Ctrl "BtnPreFormatFullBackup")
+    BtnPostFormatFullRestore = (Get-Ctrl "BtnPostFormatFullRestore")
+    BtnBackupDrivers      = (Get-Ctrl "BtnBackupDrivers")
+    BtnRestoreDrivers     = (Get-Ctrl "BtnRestoreDrivers")
+    BtnBackupWifi         = (Get-Ctrl "BtnBackupWifi")
+    BtnRestoreWifi        = (Get-Ctrl "BtnRestoreWifi")
+    BtnExportWingetApps   = (Get-Ctrl "BtnExportWingetApps")
+    BtnImportWingetApps   = (Get-Ctrl "BtnImportWingetApps")
+    BtnExportAppsSnapshot = (Get-Ctrl "BtnExportAppsSnapshot")
+    BtnCheckLicense       = (Get-Ctrl "BtnCheckLicense")
+    BtnRestoreLicense     = (Get-Ctrl "BtnRestoreLicense")
+    BtnExportHtmlReport   = (Get-Ctrl "BtnExportHtmlReport")
+    BtnOptimizeRam        = (Get-Ctrl "BtnOptimizeRam")
+    BtnProcessManager     = (Get-Ctrl "BtnProcessManager")
+    BtnLargeFileFinder    = (Get-Ctrl "BtnLargeFileFinder")
+    BtnDnsBenchmark       = (Get-Ctrl "BtnDnsBenchmark")
+    BtnFirewallManager    = (Get-Ctrl "BtnFirewallManager")
+    BtnApplyAdvTweaks     = (Get-Ctrl "BtnApplyAdvTweaks")
+    BtnCheckUpdate        = (Get-Ctrl "BtnCheckUpdate")
+    BtnAppThemeToggle     = (Get-Ctrl "BtnAppThemeToggle")
+    BtnUiModeToggle       = (Get-Ctrl "BtnUiModeToggle")
+    SimpleModePanel       = (Get-Ctrl "SimpleModePanel")
+    BtnOneKeyFreshSetup        = (Get-Ctrl "BtnOneKeyFreshSetup")
+    BtnOneKeyGaming            = (Get-Ctrl "BtnOneKeyGaming")
+    BtnOneKeyDailyMaint        = (Get-Ctrl "BtnOneKeyDailyMaint")
+    BtnOneKeyPreFormatBackup   = (Get-Ctrl "BtnOneKeyPreFormatBackup")
+    BtnOneKeyPostFormatRestore = (Get-Ctrl "BtnOneKeyPostFormatRestore")
+    BtnOneKeyRestoreDefault    = (Get-Ctrl "BtnOneKeyRestoreDefault")
+    BtnExportProfile      = (Get-Ctrl "BtnExportProfile")
+    BtnImportProfile      = (Get-Ctrl "BtnImportProfile")
+    TxtCleanupEstimate    = (Get-Ctrl "TxtCleanupEstimate")
+    TxtDiagSummary        = (Get-Ctrl "TxtDiagSummary")
+    TxtLicenseSummary     = (Get-Ctrl "TxtLicenseSummary")
+    TxtUtilStatus         = (Get-Ctrl "TxtUtilStatus")
+    TxtSchedStatus        = (Get-Ctrl "TxtSchedStatus")
+    LogBuffer             = (New-Object System.Collections.ArrayList)
+    LogFilePath           = $LogFilePath
+    ScriptDir             = $ScriptDir
+    CancelRequested       = $false
+    IsRunning             = $false
+    CurrentAppTheme       = "Light"
+})
+
+$SyncHash.ActionButtons = @(
+    $SyncHash.BtnApply, $SyncHash.BtnInstallDrivers, $SyncHash.BtnSetupAmd60fps,
+    $SyncHash.BtnInstallApps, $SyncHash.BtnRestore, $SyncHash.BtnScanInstalledApps,
+    $SyncHash.BtnRunMaintenance, $SyncHash.BtnRunFullDiag, $SyncHash.BtnScanCleanupSize,
+    $SyncHash.BtnScanWingetUpgrades, $SyncHash.BtnManageStartup, $SyncHash.BtnServiceManager, $SyncHash.BtnDiagSsdHealth,
+    $SyncHash.BtnDiagStorage, $SyncHash.BtnDiagCrashLog, $SyncHash.BtnDiagBattery,
+    $SyncHash.BtnPreFormatFullBackup, $SyncHash.BtnPostFormatFullRestore, $SyncHash.BtnBackupDrivers, $SyncHash.BtnRestoreDrivers, $SyncHash.BtnBackupWifi,
+    $SyncHash.BtnRestoreWifi, $SyncHash.BtnExportWingetApps, $SyncHash.BtnImportWingetApps,
+    $SyncHash.BtnExportAppsSnapshot, $SyncHash.BtnCheckLicense, $SyncHash.BtnRestoreLicense, $SyncHash.BtnExportHtmlReport,
+    $SyncHash.BtnOptimizeRam, $SyncHash.BtnProcessManager, $SyncHash.BtnLargeFileFinder,
+    $SyncHash.BtnDnsBenchmark, $SyncHash.BtnFirewallManager, $SyncHash.BtnApplyAdvTweaks,
+    $SyncHash.BtnExportProfile, $SyncHash.BtnImportProfile, $SyncHash.BtnCheckUpdate,
+    $SyncHash.BtnOneKeyFreshSetup, $SyncHash.BtnOneKeyGaming, $SyncHash.BtnOneKeyDailyMaint,
+    $SyncHash.BtnOneKeyPreFormatBackup, $SyncHash.BtnOneKeyPostFormatRestore, $SyncHash.BtnOneKeyRestoreDefault
+)
+
+# 컨트롤 바인딩
+$TxtLiveMetrics       = Get-Ctrl "TxtLiveMetrics"
+$BtnRefreshStatus     = Get-Ctrl "BtnRefreshStatus"
+$BtnSaveConfig        = Get-Ctrl "BtnSaveConfig"
+$BtnLoadConfig        = Get-Ctrl "BtnLoadConfig"
+$BtnAppThemeToggle    = $SyncHash.BtnAppThemeToggle
+$BtnExportProfile     = $SyncHash.BtnExportProfile
+$BtnImportProfile     = $SyncHash.BtnImportProfile
+$BtnCopyLog           = Get-Ctrl "BtnCopyLog"
+$BtnClearLog          = Get-Ctrl "BtnClearLog"
+$BtnCleanLogFiles     = Get-Ctrl "BtnCleanLogFiles"
+$BtnHelpTab1          = Get-Ctrl "BtnHelpTab1"
+$BtnHelpTab2          = Get-Ctrl "BtnHelpTab2"
+$BtnHelpTab3          = Get-Ctrl "BtnHelpTab3"
+$BtnHelpTab4          = Get-Ctrl "BtnHelpTab4"
+$BtnHelpTab5          = Get-Ctrl "BtnHelpTab5"
+$BtnHelpSimple        = Get-Ctrl "BtnHelpSimple"
+$BtnSwitchToAdvanced  = Get-Ctrl "BtnSwitchToAdvanced"
+$MainTabControl       = Get-Ctrl "MainTabControl"
+$TabApps              = Get-Ctrl "TabApps"
+
+$BtnSelectAll         = Get-Ctrl "BtnSelectAll"
+$BtnDeselectAll       = Get-Ctrl "BtnDeselectAll"
+$BtnPresetRecommended = Get-Ctrl "BtnPresetRecommended"
+$BtnPresetGaming      = Get-Ctrl "BtnPresetGaming"
+
+$ChkRestorePoint      = Get-Ctrl "ChkRestorePoint"
+$ChkRefreshRate       = Get-Ctrl "ChkRefreshRate"
+$ChkScale             = Get-Ctrl "ChkScale"
+$CmbScale             = Get-Ctrl "CmbScale"
+$ChkPowerGame         = Get-Ctrl "ChkPowerGame"
+$ChkBloatware         = Get-Ctrl "ChkBloatware"
+$ChkExplorer          = Get-Ctrl "ChkExplorer"
+$ChkShowFileExt       = Get-Ctrl "ChkShowFileExt"
+$ChkClassicMenu       = Get-Ctrl "ChkClassicMenu"
+$ChkSsdOpt            = Get-Ctrl "ChkSsdOpt"
+$ChkPrivacyAds        = Get-Ctrl "ChkPrivacyAds"
+$ChkTaskbar           = Get-Ctrl "ChkTaskbar"
+$ChkTaskbarLeft       = Get-Ctrl "ChkTaskbarLeft"
+$ChkStartAllApps      = Get-Ctrl "ChkStartAllApps"
+$ChkDriverGuard       = Get-Ctrl "ChkDriverGuard"
+$ChkFastDns           = Get-Ctrl "ChkFastDns"
+$CmbDnsProvider       = Get-Ctrl "CmbDnsProvider"
+$ChkWsl2              = Get-Ctrl "ChkWsl2"
+$ChkCleanup           = Get-Ctrl "ChkCleanup"
+$BtnOpenDisplay       = Get-Ctrl "BtnOpenDisplay"
+$BtnOpenLogFolder     = Get-Ctrl "BtnOpenLogFolder"
+$BtnRebootPC          = Get-Ctrl "BtnRebootPC"
+$BtnShutdownPC        = Get-Ctrl "BtnShutdownPC"
+
+# 드라이버 · 필수 앱 · AMD 60fps 컨트롤 바인딩
+$TxtHardwareInfo      = Get-Ctrl "TxtHardwareInfo"
+$ChkChipsetDriver     = Get-Ctrl "ChkChipsetDriver"
+$ChkGpuDriver         = Get-Ctrl "ChkGpuDriver"
+$BtnAppSelectAll      = Get-Ctrl "BtnAppSelectAll"
+$BtnAppDeselectAll    = Get-Ctrl "BtnAppDeselectAll"
+$BtnExportAppsJson    = Get-Ctrl "BtnExportAppsJson"
+$TxtAppSourceInfo     = Get-Ctrl "TxtAppSourceInfo"
+$AppGridContainer     = Get-Ctrl "AppGridContainer"
+
+# 보안 토글 및 원상복구 탭 컨트롤 바인딩
+$TxtDefenderStatus    = Get-Ctrl "TxtDefenderStatus"
+$BtnDefenderOn        = Get-Ctrl "BtnDefenderOn"
+$BtnDefenderOff       = Get-Ctrl "BtnDefenderOff"
+$BtnAddExclusion      = Get-Ctrl "BtnAddExclusion"
+$BtnOpenDefenderUI    = Get-Ctrl "BtnOpenDefenderUI"
+
+$BtnRevSelectAll      = Get-Ctrl "BtnRevSelectAll"
+$BtnRevDeselectAll    = Get-Ctrl "BtnRevDeselectAll"
+$RevClassicMenu       = Get-Ctrl "RevClassicMenu"
+$RevExplorer          = Get-Ctrl "RevExplorer"
+$RevShowFileExt       = Get-Ctrl "RevShowFileExt"
+$RevPower             = Get-Ctrl "RevPower"
+$RevSsdOpt            = Get-Ctrl "RevSsdOpt"
+$RevPrivacyAds        = Get-Ctrl "RevPrivacyAds"
+$RevTaskbar           = Get-Ctrl "RevTaskbar"
+$RevTaskbarLeft       = Get-Ctrl "RevTaskbarLeft"
+$RevStartAllApps      = Get-Ctrl "RevStartAllApps"
+$RevDriverGuard       = Get-Ctrl "RevDriverGuard"
+$RevFastDns           = Get-Ctrl "RevFastDns"
+$RevScale             = Get-Ctrl "RevScale"
+$RevMouseNoAccel      = Get-Ctrl "RevMouseNoAccel"
+$RevDisableMpo        = Get-Ctrl "RevDisableMpo"
+$RevEnableHags        = Get-Ctrl "RevEnableHags"
+$RevLimitBgApps       = Get-Ctrl "RevLimitBgApps"
+$RevBlockWuReboot     = Get-Ctrl "RevBlockWuReboot"
+$RevUsbNoSuspend      = Get-Ctrl "RevUsbNoSuspend"
+$RevVisualPerf        = Get-Ctrl "RevVisualPerf"
+$RevServiceOpt        = Get-Ctrl "RevServiceOpt"
+$RevFirewallRules     = Get-Ctrl "RevFirewallRules"
+$RevChromeMemTight    = Get-Ctrl "RevChromeMemTight"
+
+$revCheckboxes = @(
+    $RevClassicMenu, $RevExplorer, $RevShowFileExt, $RevPower,
+    $RevSsdOpt, $RevPrivacyAds, $RevTaskbar, $RevTaskbarLeft,
+    $RevStartAllApps, $RevDriverGuard, $RevFastDns, $RevScale,
+    $RevMouseNoAccel, $RevDisableMpo, $RevEnableHags, $RevLimitBgApps,
+    $RevBlockWuReboot, $RevUsbNoSuspend, $RevVisualPerf,
+    $RevServiceOpt, $RevFirewallRules, $RevChromeMemTight
+)
+
+# 탭 4: PC 유지보수 & 정밀 최적화 컨트롤 바인딩
+$TabMaintenance        = Get-Ctrl "TabMaintenance"
+$BtnMaintSelectAll     = Get-Ctrl "BtnMaintSelectAll"
+$BtnMaintDeselectAll   = Get-Ctrl "BtnMaintDeselectAll"
+$BtnMaintPresetSafe    = Get-Ctrl "BtnMaintPresetSafe"
+$BtnMaintASelectAll    = Get-Ctrl "BtnMaintASelectAll"
+$BtnMaintADeselectAll  = Get-Ctrl "BtnMaintADeselectAll"
+$BtnMaintBSelectAll    = Get-Ctrl "BtnMaintBSelectAll"
+$BtnMaintBDeselectAll  = Get-Ctrl "BtnMaintBDeselectAll"
+$BtnMaintCSelectAll    = Get-Ctrl "BtnMaintCSelectAll"
+$BtnMaintCDeselectAll  = Get-Ctrl "BtnMaintCDeselectAll"
+$ChkCleanWuCache       = Get-Ctrl "ChkCleanWuCache"
+$ChkCleanShaderDo      = Get-Ctrl "ChkCleanShaderDo"
+$ChkCleanBrowserCache  = Get-Ctrl "ChkCleanBrowserCache"
+$ChkCleanDumpRecycle   = Get-Ctrl "ChkCleanDumpRecycle"
+$ChkRepairSfcDism      = Get-Ctrl "ChkRepairSfcDism"
+$ChkWingetUpgrade      = Get-Ctrl "ChkWingetUpgrade"
+$ChkNetStackReset      = Get-Ctrl "ChkNetStackReset"
+$ChkUltimatePower      = Get-Ctrl "ChkUltimatePower"
+$ChkMouseNoAccel       = Get-Ctrl "ChkMouseNoAccel"
+$ChkDisableMpo         = Get-Ctrl "ChkDisableMpo"
+$ChkEnableHags         = Get-Ctrl "ChkEnableHags"
+$ChkLimitBgApps        = Get-Ctrl "ChkLimitBgApps"
+
+$maintCardACheckboxes = @($ChkCleanWuCache, $ChkCleanShaderDo, $ChkCleanBrowserCache, $ChkCleanDumpRecycle)
+$maintCardBCheckboxes = @($ChkRepairSfcDism, $ChkWingetUpgrade, $ChkNetStackReset)
+$maintCardCCheckboxes = @($ChkUltimatePower, $ChkMouseNoAccel, $ChkDisableMpo, $ChkEnableHags, $ChkLimitBgApps)
+$maintCheckboxes      = $maintCardACheckboxes + $maintCardBCheckboxes + $maintCardCCheckboxes
+
+# 탭 5: 백업 · 마이그레이션 & 유틸리티 컨트롤 바인딩
+$TabBackupUtil        = Get-Ctrl "TabBackupUtil"
+$ChkBlockWuReboot     = Get-Ctrl "ChkBlockWuReboot"
+$ChkUsbNoSuspend      = Get-Ctrl "ChkUsbNoSuspend"
+$ChkVisualPerf        = Get-Ctrl "ChkVisualPerf"
+$ChkChromeMemTight    = Get-Ctrl "ChkChromeMemTight"
+$BtnPauseWu14         = Get-Ctrl "BtnPauseWu14"
+$BtnResumeWu          = Get-Ctrl "BtnResumeWu"
+$BtnThemeDark         = Get-Ctrl "BtnThemeDark"
+$BtnThemeLight        = Get-Ctrl "BtnThemeLight"
+$BtnRegSchedTask      = Get-Ctrl "BtnRegSchedTask"
+$BtnUnregSchedTask    = Get-Ctrl "BtnUnregSchedTask"
+$BtnOpenBackupFolder  = Get-Ctrl "BtnOpenBackupFolder"
+
+# 4-1. 앱 UI 테마 엔진 (Light / Dark DynamicResource 팔레트 및 하위 창 전파)
+$script:CurrentAppTheme = "Light"
+
+function Get-ThemePalette([string]$ThemeName) {
+    if ($ThemeName -eq "Dark") {
+        return @{
+            BrushWindowBg          = "#0B1120"
+            BrushHeaderBg          = "#0F172A"
+            BrushHeaderSubText     = "#38BDF8"
+            BrushCardBg            = "#1E293B"
+            BrushCardBorder        = "#334155"
+            BrushCardAltBg         = "#162032"
+            BrushControlBg         = "#334155"
+            BrushControlHoverBg    = "#475569"
+            BrushControlBorder     = "#475569"
+            BrushTextPrimary       = "#F1F5F9"
+            BrushTextSecondary     = "#CBD5E1"
+            BrushTextMuted         = "#94A3B8"
+            BrushAccentPrimary     = "#3B82F6"
+            BrushAccentHover       = "#60A5FA"
+            BrushAccentForeground  = "#FFFFFF"
+            BrushSuccessText       = "#34D399"
+            BrushWarningText       = "#FBBF24"
+            BrushDangerText        = "#F87171"
+            BrushTabActiveBg       = "#111827"
+            BrushTabInactiveBg     = "#1E293B"
+            BrushListHeaderBg      = "#1E293B"
+            BrushListRowHoverBg    = "#273549"
+            BrushListRowSelectedBg = "#1E3A5F"
+            BrushLogBg             = "#020617"
+            BrushLogFg             = "#7DD3FC"
+            BrushCardBlueBg        = "#132238"
+            BrushCardBlueBorder    = "#1D4ED8"
+            BrushCardBlueTitle     = "#60A5FA"
+            BrushCardRedBg         = "#2A1419"
+            BrushCardRedBorder     = "#B91C1C"
+            BrushCardAmberBg       = "#271D0D"
+            BrushCardAmberBorder   = "#B45309"
+            BrushCardTealBg        = "#0E2626"
+            BrushCardTealBorder    = "#0F766E"
+            BrushCardTealTitle     = "#2DD4BF"
+            BrushCardPurpleBg      = "#211736"
+            BrushCardPurpleBorder  = "#7C3AED"
+            BrushCardPurpleTitle   = "#C084FC"
+            BrushCardPurpleInnerBg = "#2B1D47"
+            BrushCardOrangeBg      = "#291A10"
+            BrushCardOrangeBorder  = "#C2410C"
+            BrushCardOrangeTitle   = "#FB923C"
+            BrushTintBlueBg        = "#1E3A5F"
+            BrushTintBlueFg        = "#93C5FD"
+            BrushTintGreenBg       = "#143B28"
+            BrushTintGreenFg       = "#6EE7B7"
+            BrushTintTealBg        = "#133836"
+            BrushTintTealFg        = "#5EEAD4"
+            BrushTintPurpleBg      = "#2E1D4E"
+            BrushTintPurpleFg      = "#D8B4FE"
+            BrushTintAmberBg       = "#3B2A10"
+            BrushTintAmberFg       = "#FCD34D"
+            BrushTintDangerBg      = "#3F191E"
+            BrushTintDangerFg      = "#FCA5A5"
+        }
+    }
+    return @{
+        BrushWindowBg          = "#F1F5F9"
+        BrushHeaderBg          = "#0F172A"
+        BrushHeaderSubText     = "#38BDF8"
+        BrushCardBg            = "#F8FAFC"
+        BrushCardBorder        = "#E2E8F0"
+        BrushCardAltBg         = "#F1F5F9"
+        BrushControlBg         = "#E2E8F0"
+        BrushControlHoverBg    = "#CBD5E1"
+        BrushControlBorder     = "#CBD5E1"
+        BrushTextPrimary       = "#0F172A"
+        BrushTextSecondary     = "#334155"
+        BrushTextMuted         = "#64748B"
+        BrushAccentPrimary     = "#2563EB"
+        BrushAccentHover       = "#1D4ED8"
+        BrushAccentForeground  = "#FFFFFF"
+        BrushSuccessText       = "#047857"
+        BrushWarningText       = "#B45309"
+        BrushDangerText        = "#B91C1C"
+        BrushTabActiveBg       = "#FFFFFF"
+        BrushTabInactiveBg     = "#E2E8F0"
+        BrushListHeaderBg      = "#F1F5F9"
+        BrushListRowHoverBg    = "#EFF6FF"
+        BrushListRowSelectedBg = "#DBEAFE"
+        BrushLogBg             = "#0F172A"
+        BrushLogFg             = "#38BDF8"
+        BrushCardBlueBg        = "#EFF6FF"
+        BrushCardBlueBorder    = "#93C5FD"
+        BrushCardBlueTitle     = "#1D4ED8"
+        BrushCardRedBg         = "#FEF2F2"
+        BrushCardRedBorder     = "#FCA5A5"
+        BrushCardAmberBg       = "#FFFBEB"
+        BrushCardAmberBorder   = "#FCD34D"
+        BrushCardTealBg        = "#F0FDFA"
+        BrushCardTealBorder    = "#99F6E4"
+        BrushCardTealTitle     = "#0F766E"
+        BrushCardPurpleBg      = "#FAF5FF"
+        BrushCardPurpleBorder  = "#E9D5FF"
+        BrushCardPurpleTitle   = "#7C3AED"
+        BrushCardPurpleInnerBg = "#F3E8FF"
+        BrushCardOrangeBg      = "#FFF7ED"
+        BrushCardOrangeBorder  = "#FED7AA"
+        BrushCardOrangeTitle   = "#C2410C"
+        BrushTintBlueBg        = "#DBEAFE"
+        BrushTintBlueFg        = "#1D4ED8"
+        BrushTintGreenBg       = "#DCFCE7"
+        BrushTintGreenFg       = "#15803D"
+        BrushTintTealBg        = "#CCFBF1"
+        BrushTintTealFg        = "#0F766E"
+        BrushTintPurpleBg      = "#F3E8FF"
+        BrushTintPurpleFg      = "#7C3AED"
+        BrushTintAmberBg       = "#FEF3C7"
+        BrushTintAmberFg       = "#B45309"
+        BrushTintDangerBg      = "#FEE2E2"
+        BrushTintDangerFg      = "#B91C1C"
+    }
+}
+
+$SyncHash.ThemePalettes = @{
+    Light = (Get-ThemePalette "Light")
+    Dark  = (Get-ThemePalette "Dark")
+}
+
+function ConvertTo-FrozenBrush([string]$HexColor) {
+    $col = [System.Windows.Media.ColorConverter]::ConvertFromString($HexColor)
+    $brush = New-Object System.Windows.Media.SolidColorBrush($col)
+    if ($brush.CanFreeze) { $brush.Freeze() }
+    return $brush.PSObject.BaseObject
+}
+
+function Get-ThemeBrush([string]$ResourceKey, [string]$FallbackHex = "#0F172A") {
+    try {
+        if ($null -ne $SyncHash.Window -and $null -ne $SyncHash.Window.Resources -and $SyncHash.Window.Resources.Contains($ResourceKey)) {
+            $res = $SyncHash.Window.Resources[$ResourceKey]
+            if ($null -ne $res) {
+                $raw = $res.PSObject.BaseObject
+                if ($raw -is [System.Windows.Media.Brush]) { return $raw }
+            }
+        }
+    } catch {}
+    try {
+        return (ConvertTo-FrozenBrush $FallbackHex)
+    } catch {
+        return [System.Windows.Media.Brushes]::Black
+    }
+}
+
+function Apply-AppTheme([string]$ThemeName = "Light") {
+    $target = if ($ThemeName -eq "Dark") { "Dark" } else { "Light" }
+    $palette = Get-ThemePalette $target
+    if ($null -ne $SyncHash.Window -and $null -ne $SyncHash.Window.Resources) {
+        foreach ($key in $palette.Keys) {
+            try {
+                $SyncHash.Window.Resources[$key] = (ConvertTo-FrozenBrush $palette[$key])
+            } catch {}
+        }
+    }
+    $script:CurrentAppTheme = $target
+    $SyncHash.CurrentAppTheme = $target
+
+    if ($null -ne $SyncHash.BtnAppThemeToggle) {
+        if ($target -eq "Dark") {
+            $SyncHash.BtnAppThemeToggle.Content = "라이트 테마"
+            $SyncHash.BtnAppThemeToggle.ToolTip = "Win11_Optimizer_Pro 앱 자체의 UI 테마를 밝은 라이트 모드로 전환합니다. (Windows OS 테마는 5번 탭에서 변경)"
+        } else {
+            $SyncHash.BtnAppThemeToggle.Content = "다크 테마"
+            $SyncHash.BtnAppThemeToggle.ToolTip = "Win11_Optimizer_Pro 앱 자체의 UI 테마를 어두운 다크 모드로 전환합니다. (Windows OS 테마는 5번 탭에서 변경)"
+        }
+    }
+
+    try {
+        if (Get-Command Update-OptimizationStatusBadges -ErrorAction SilentlyContinue) {
+            Update-OptimizationStatusBadges
+        }
+        if (Get-Command Update-SchedulerStatus -ErrorAction SilentlyContinue) {
+            Update-SchedulerStatus
+        }
+        if (Get-Command Update-DefenderStatus -ErrorAction SilentlyContinue) {
+            Update-DefenderStatus | Out-Null
+        }
+        $appCbVar = Get-Variable -Name "AppCheckboxes" -Scope Script -ErrorAction SilentlyContinue
+        if ($null -ne $appCbVar -and $null -ne $appCbVar.Value) {
+            $installedBrush = Get-ThemeBrush "BrushSuccessText" "#047857"
+            $defaultBrush   = Get-ThemeBrush "BrushTextPrimary" "#0F172A"
+            foreach ($cb in $appCbVar.Value) {
+                if ($null -ne $cb) {
+                    $txt = [string]$cb.Content
+                    if ($txt -match '\[설치됨\]$') {
+                        $cb.Foreground = $installedBrush
+                    } else {
+                        $cb.Foreground = $defaultBrush
+                    }
+                }
+            }
+        }
+        $srcInfoCtrl = if ($null -ne $SyncHash.Window) { $SyncHash.Window.FindName("TxtAppSourceInfo") } else { $null }
+        if ($null -ne $srcInfoCtrl) {
+            $srcTag = [string]$srcInfoCtrl.Tag
+            if ($srcTag -eq "Loaded") {
+                $srcInfoCtrl.Foreground = (Get-ThemeBrush "BrushSuccessText" "#047857")
+            } elseif ($srcTag -eq "Error") {
+                $srcInfoCtrl.Foreground = (Get-ThemeBrush "BrushDangerText" "#B91C1C")
+            } else {
+                $srcInfoCtrl.Foreground = (Get-ThemeBrush "BrushTextMuted" "#64748B")
+            }
+        }
+    } catch {}
+    return $target
+}
+
+function Apply-WindowTheme([System.Windows.Window]$TargetWindow, [string]$ThemeName = $script:CurrentAppTheme) {
+    if ($null -eq $TargetWindow) { return }
+    try {
+        $target = if ($ThemeName -eq "Dark") { "Dark" } else { "Light" }
+        if ($null -ne $SyncHash.Window -and $null -ne $SyncHash.Window.Resources) {
+            foreach ($k in $SyncHash.Window.Resources.Keys) {
+                $rawKey = if ($null -ne $k) { $k.PSObject.BaseObject } else { $null }
+                if ($null -eq $rawKey) { continue }
+                if ($rawKey -is [string] -and $rawKey -like "Brush*") { continue }
+                $v = $SyncHash.Window.Resources[$k]
+                if ($null -ne $v) {
+                    $TargetWindow.Resources[$rawKey] = $v.PSObject.BaseObject
+                }
+            }
+        }
+        $palette = Get-ThemePalette $target
+        foreach ($pk in $palette.Keys) {
+            $TargetWindow.Resources[$pk] = (ConvertTo-FrozenBrush $palette[$pk])
+        }
+    } catch {
+        Write-UiLog "[주의] 하위 창 테마 적용 중 오류: $($_.Exception.Message)"
+    }
+}
+
+$SyncHash.BtnAppThemeToggle.Add_Click({
+    $nextTheme = if ($script:CurrentAppTheme -eq "Dark") { "Light" } else { "Dark" }
+    $applied = Apply-AppTheme $nextTheme
+    Write-UiLog "[테마] 앱 UI 테마가 '$applied' 모드로 전환되었습니다."
+})
+
+# 5. Thread-Safe UI 업데이트 & 비동기 Runspace 실행 엔진
+function Test-UiDispatcherReady {
+    if ($null -eq $SyncHash -or $null -eq $SyncHash.Window -or $null -eq $SyncHash.Window.Dispatcher) { return $false }
+    try {
+        return ((-not $SyncHash.Window.Dispatcher.HasShutdownStarted) -and (-not $SyncHash.Window.Dispatcher.HasShutdownFinished))
+    } catch {
+        return $false
+    }
+}
+
+function Refresh-LogView {
+    if (Test-UiDispatcherReady) {
+        try {
+            $SyncHash.Window.Dispatcher.Invoke([Action]{
+                $filterErr = ($SyncHash.ChkFilterErrorLog.IsChecked -eq $true)
+                $SyncHash.TxtLog.Clear()
+                $sb = New-Object System.Text.StringBuilder
+                foreach ($ln in $SyncHash.LogBuffer) {
+                    if (-not $filterErr -or ($ln -match '오류|주의|실패|중단|중지|경고|ERROR|WARN')) {
+                        [void]$sb.AppendLine($ln)
+                    }
+                }
+                $SyncHash.TxtLog.Text = $sb.ToString()
+                $SyncHash.TxtLog.ScrollToEnd()
+            })
+        } catch {}
+    }
+}
+
+function Clear-UiLog {
+    if (Test-UiDispatcherReady) {
+        try {
+            $SyncHash.Window.Dispatcher.Invoke([Action]{
+                $SyncHash.LogBuffer.Clear()
+                $SyncHash.TxtLog.Clear()
+            })
+        } catch {}
+    }
+}
+
+$SyncHash.ChkFilterErrorLog.Add_Checked({ Refresh-LogView })
+$SyncHash.ChkFilterErrorLog.Add_Unchecked({ Refresh-LogView })
+$BtnClearLog.Add_Click({ Clear-UiLog; Set-UiProgress 0 "로그가 초기화되었습니다." })
+$BtnCopyLog.Add_Click({
+    if (-not [string]::IsNullOrEmpty($SyncHash.TxtLog.Text)) {
+        try {
+            [System.Windows.Clipboard]::SetText($SyncHash.TxtLog.Text)
+            Set-UiProgress $SyncHash.PrgMain.Value "실행 로그가 클립보드에 복사되었습니다."
+        } catch {
+            Write-UiLog "[주의] 클립보드 복사 실패: $($_.Exception.Message)"
+        }
+    }
+})
+$BtnCleanLogFiles.Add_Click({
+    try {
+        $curLogFull = ""
+        if (-not [string]::IsNullOrWhiteSpace($LogFilePath)) {
+            $curLogFull = [System.IO.Path]::GetFullPath($LogFilePath)
+        }
+        $oldLogs = @(Get-ChildItem -LiteralPath $ScriptDir -Filter "Win11_Optimizer_*.log" -File -ErrorAction SilentlyContinue | Where-Object {
+            -not $_.FullName.Equals($curLogFull, [System.StringComparison]::OrdinalIgnoreCase)
+        })
+        if ($oldLogs.Count -eq 0) {
+            [System.Windows.MessageBox]::Show("정리할 이전 로그 파일이 없습니다.`n(현재 실행 중인 세션 로그 파일은 자동 보호됩니다.)", "로그 파일 정리", "OK", "Information")
+            return
+        }
+        $totalBytes = [long]0
+        foreach ($lf in $oldLogs) { $totalBytes += [long]$lf.Length }
+        $sizeText = if ($totalBytes -ge 1MB) { "{0:N2} MB" -f ($totalBytes / 1MB) } else { "{0:N1} KB" -f ($totalBytes / 1KB) }
+
+        $ans = [System.Windows.MessageBox]::Show(
+            "실행 폴더에 누적된 이전 로그 파일 $($oldLogs.Count)개 (총 $sizeText)를 정리하시겠습니까?`n`n• 삭제 방식: 휴지통으로 이동 (복구 가능)`n• 현재 실행 중인 세션 로그 파일은 자동 유지됩니다.",
+            "이전 로그 파일 정리 확인", "YesNo", "Question"
+        )
+        if ($ans -ne "Yes") { return }
+
+        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction SilentlyContinue
+        $deletedCount = 0
+        $failedCount  = 0
+        foreach ($lf in $oldLogs) {
+            try {
+                [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(
+                    $lf.FullName,
+                    [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+                    [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
+                )
+                $deletedCount++
+            } catch {
+                try {
+                    Remove-Item -LiteralPath $lf.FullName -Force -ErrorAction Stop
+                    $deletedCount++
+                } catch {
+                    $failedCount++
+                    Write-UiLog "[주의] 로그 파일 삭제 실패 ($($lf.Name)): $($_.Exception.Message)"
+                }
+            }
+        }
+        Write-UiLog "[로그 정리] 이전 로그 파일 ${deletedCount}개 정리 완료 (총 $sizeText 확보, 실패: ${failedCount}건)"
+        Set-UiProgress 100 "완료: 이전 로그 파일 ${deletedCount}개 정리됨 ($sizeText)"
+        [System.Windows.MessageBox]::Show("이전 로그 파일 ${deletedCount}개 ($sizeText) 정리가 완료되었습니다." + $(if ($failedCount -gt 0) { "`n(실패: ${failedCount}건 - 로그 확인)" } else { "" }), "로그 파일 정리 완료", "OK", "Information")
+    } catch {
+        Write-UiLog "[오류] 로그 파일 정리 중 예외: $($_.Exception.Message)"
+        [System.Windows.MessageBox]::Show("로그 파일 정리 실패: $($_.Exception.Message)", "오류", "OK", "Error")
+    }
+})
+
+function Write-UiLog($msg) {
+    $time = (Get-Date).ToString("HH:mm:ss")
+    $line = "[$time] $msg"
+    if (Test-UiDispatcherReady) {
+        try {
+            $SyncHash.Window.Dispatcher.Invoke([Action]{
+                [void]$SyncHash.LogBuffer.Add($line)
+                $filterErr = ($SyncHash.ChkFilterErrorLog.IsChecked -eq $true)
+                if ($null -ne $SyncHash.TxtLog -and (-not $filterErr -or ($line -match '오류|주의|실패|중단|중지|경고|ERROR|WARN'))) {
+                    $SyncHash.TxtLog.AppendText("$line`r`n")
+                    $SyncHash.TxtLog.ScrollToEnd()
+                }
+            })
+        } catch {}
+    }
+    try {
+        Add-Content -Path $SyncHash.LogFilePath -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
+    } catch {}
+}
+
+function Set-UiProgress($percent, $stepText) {
+    $pct = [Math]::Max(0, [Math]::Min(100, [int]$percent))
+    if (Test-UiDispatcherReady) {
+        try {
+            $SyncHash.Window.Dispatcher.Invoke([Action]{
+                if ($null -ne $SyncHash.PrgMain) { $SyncHash.PrgMain.Value = $pct }
+                if ($null -ne $SyncHash.TxtProgressPct) { $SyncHash.TxtProgressPct.Text = "${pct}%" }
+                if ($stepText -and $null -ne $SyncHash.TxtStatusStep) {
+                    $SyncHash.TxtStatusStep.Text = $stepText
+                }
+            })
+        } catch {}
+    }
+}
+
+function Set-ActionButtonsEnabled($enabled) {
+    $SyncHash.IsRunning = (-not $enabled)
+    if (Test-UiDispatcherReady) {
+        try {
+            $SyncHash.Window.Dispatcher.Invoke([Action]{
+                foreach ($btn in $SyncHash.ActionButtons) {
+                    if ($null -ne $btn) { $btn.IsEnabled = $enabled }
+                }
+                $SyncHash.BtnCancelTask.IsEnabled = (-not $enabled)
+            })
+        } catch {}
+    }
+}
+
+function Start-BackgroundTask {
+    param(
+        [scriptblock]$ScriptBlock,
+        [hashtable]$Parameters = @{},
+        [scriptblock]$OnCompleted = $null
+    )
+
+    if ($SyncHash.IsRunning) {
+        [System.Windows.MessageBox]::Show("이미 다른 작업이 실행 중입니다. 완료되거나 중지한 후 다시 시도하세요.", "안내", "OK", "Warning")
+        return
+    }
+
+    $SyncHash.CancelRequested = $false
+    Set-ActionButtonsEnabled $false
+
+    $rs = $null
+    $ps = $null
+    try {
+        $rs = [runspacefactory]::CreateRunspace()
+        $rs.ApartmentState = "STA"
+        $rs.ThreadOptions = "ReuseThread"
+        $rs.Open()
+        $rs.SessionStateProxy.SetVariable("SyncHash", $SyncHash)
+        $rs.SessionStateProxy.SetVariable("Params", $Parameters)
+        $rs.SessionStateProxy.SetVariable("win32Code", $win32Code)
+
+        $ps = [powershell]::Create()
+        $ps.Runspace = $rs
+    } catch {
+        Write-UiLog "[오류] 백그라운드 작업 Runspace 초기화 실패: $($_.Exception.Message)"
+        try { if ($null -ne $ps) { $ps.Dispose() } } catch {}
+        try { if ($null -ne $rs) { $rs.Close(); $rs.Dispose() } } catch {}
+        Set-ActionButtonsEnabled $true
+        return
+    }
+
+    $helperInit = {
+        $ProgressPreference = 'SilentlyContinue'
+        if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
+            Add-Type -TypeDefinition $win32Code -Language CSharp
+        }
+
+        function Bg-IsDispatcherReady {
+            if ($null -eq $SyncHash -or $null -eq $SyncHash.Window -or $null -eq $SyncHash.Window.Dispatcher) { return $false }
+            try {
+                return ((-not $SyncHash.Window.Dispatcher.HasShutdownStarted) -and (-not $SyncHash.Window.Dispatcher.HasShutdownFinished))
+            } catch {
+                return $false
+            }
+        }
+
+        function Bg-Log($msg) {
+            $time = (Get-Date).ToString("HH:mm:ss")
+            $line = "[$time] $msg"
+            if (Bg-IsDispatcherReady) {
+                try {
+                    $SyncHash.Window.Dispatcher.Invoke([Action]{
+                        [void]$SyncHash.LogBuffer.Add($line)
+                        $filterErr = ($SyncHash.ChkFilterErrorLog.IsChecked -eq $true)
+                        if (-not $filterErr -or ($line -match '오류|주의|실패|중단|중지|경고|ERROR|WARN')) {
+                            $SyncHash.TxtLog.AppendText("$line`r`n")
+                            $SyncHash.TxtLog.ScrollToEnd()
+                        }
+                    })
+                } catch {}
+            }
+            try { Add-Content -Path $SyncHash.LogFilePath -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue } catch {}
+        }
+
+        function Bg-Progress($percent, $stepText) {
+            $pct = [Math]::Max(0, [Math]::Min(100, [int]$percent))
+            if (Bg-IsDispatcherReady) {
+                try {
+                    $SyncHash.Window.Dispatcher.Invoke([Action]{
+                        $SyncHash.PrgMain.Value = $pct
+                        $SyncHash.TxtProgressPct.Text = "${pct}%"
+                        if ($stepText) { $SyncHash.TxtStatusStep.Text = $stepText }
+                    })
+                } catch {}
+            }
+        }
+
+        function Bg-RestoreButtons {
+            $SyncHash.IsRunning = $false
+            if (Bg-IsDispatcherReady) {
+                try {
+                    $SyncHash.Window.Dispatcher.Invoke([Action]{
+                        foreach ($btn in $SyncHash.ActionButtons) {
+                            if ($null -ne $btn) { $btn.IsEnabled = $true }
+                        }
+                        $SyncHash.BtnCancelTask.IsEnabled = $false
+                    })
+                } catch {}
+            }
+        }
+
+        function Bg-ConvertToFrozenBrush([string]$HexColor) {
+            $col = [System.Windows.Media.ColorConverter]::ConvertFromString($HexColor)
+            $brush = New-Object System.Windows.Media.SolidColorBrush($col)
+            if ($brush.CanFreeze) { $brush.Freeze() }
+            return $brush.PSObject.BaseObject
+        }
+
+        function Bg-GetThemeBrush([string]$ResourceKey, [string]$FallbackHex = "#0F172A") {
+            try {
+                if ($null -ne $SyncHash.Window -and $null -ne $SyncHash.Window.Resources -and $SyncHash.Window.Resources.Contains($ResourceKey)) {
+                    $res = $SyncHash.Window.Resources[$ResourceKey]
+                    if ($null -ne $res) {
+                        $raw = $res.PSObject.BaseObject
+                        if ($raw -is [System.Windows.Media.Brush]) { return $raw }
+                    }
+                }
+            } catch {}
+            try {
+                return (Bg-ConvertToFrozenBrush $FallbackHex)
+            } catch {
+                return [System.Windows.Media.Brushes]::Black
+            }
+        }
+
+        function Bg-ApplyWindowTheme([System.Windows.Window]$TargetWindow, [string]$ThemeName = "") {
+            if ($null -eq $TargetWindow) { return }
+            try {
+                $target = if (-not [string]::IsNullOrWhiteSpace($ThemeName)) { $ThemeName } elseif ($null -ne $SyncHash.CurrentAppTheme) { [string]$SyncHash.CurrentAppTheme } else { "Light" }
+                $target = if ($target -eq "Dark") { "Dark" } else { "Light" }
+                if ($null -ne $SyncHash.Window -and $null -ne $SyncHash.Window.Resources) {
+                    foreach ($k in $SyncHash.Window.Resources.Keys) {
+                        $rawKey = if ($null -ne $k) { $k.PSObject.BaseObject } else { $null }
+                        if ($null -eq $rawKey) { continue }
+                        if ($rawKey -is [string] -and $rawKey -like "Brush*") { continue }
+                        $v = $SyncHash.Window.Resources[$k]
+                        if ($null -ne $v) {
+                            $TargetWindow.Resources[$rawKey] = $v.PSObject.BaseObject
+                        }
+                    }
+                }
+                if ($null -ne $SyncHash.ThemePalettes -and $SyncHash.ThemePalettes.ContainsKey($target)) {
+                    $palette = $SyncHash.ThemePalettes[$target]
+                    foreach ($pk in $palette.Keys) {
+                        $TargetWindow.Resources[$pk] = (Bg-ConvertToFrozenBrush $palette[$pk])
+                    }
+                } elseif ($null -ne $SyncHash.Window -and $null -ne $SyncHash.Window.Resources) {
+                    foreach ($k in $SyncHash.Window.Resources.Keys) {
+                        $rawKey = if ($null -ne $k) { $k.PSObject.BaseObject } else { $null }
+                        if ($rawKey -is [string] -and $rawKey -like "Brush*") {
+                            $v = $SyncHash.Window.Resources[$k]
+                            if ($null -ne $v) { $TargetWindow.Resources[$rawKey] = $v.PSObject.BaseObject }
+                        }
+                    }
+                }
+            } catch {
+                Bg-Log "[주의] 하위 창 테마 적용 중 오류: $($_.Exception.Message)"
+            }
+        }
+
+        function Bg-InstallPkg($pkgId, $displayName) {
+            if ($pkgId -eq "Bandisoft.Bandizip") {
+                $bandiExe64 = "$env:ProgramFiles\Bandizip\Bandizip.exe"
+                $bandiExeUser = "$env:LOCALAPPDATA\Bandizip\Bandizip.exe"
+                if ((Test-Path $bandiExe64) -or (Test-Path $bandiExeUser)) {
+                    Bg-Log "  [확인] $displayName 은(는) 이미 설치되어 있습니다."
+                    return $true
+                }
+                Bg-Log "  -> [$displayName] 공식 설치 파일 다운로드 및 무인 설치(/S) 진행 중..."
+                try {
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    $setupPath = "$env:TEMP\BANDIZIP-SETUP.exe"
+                    Invoke-WebRequest -Uri "https://www.bandisoft.com/bandizip/dl.php?web" -OutFile $setupPath -UseBasicParsing -TimeoutSec 30
+                    Start-Process -FilePath $setupPath -ArgumentList "/S" -Wait
+                    Remove-Item -Path $setupPath -Force -ErrorAction SilentlyContinue
+                    if ((Test-Path $bandiExe64) -or (Test-Path $bandiExeUser)) {
+                        Bg-Log "  [완료] $displayName 설치 성공 및 실행 파일 검증 완료!"
+                        return $true
+                    } else {
+                        Bg-Log "  [오류] $displayName 설치 후 실행 파일이 확인되지 않습니다."
+                        return $false
+                    }
+                } catch {
+                    Bg-Log "  [오류] $displayName 공식 다운로드/설치 실패: $($_.Exception.Message)"
+                    return $false
+                }
+            }
+
+            if (Get-Command "winget" -ErrorAction SilentlyContinue) {
+                Bg-Log "  -> [$displayName] ($pkgId) 설치 확인 및 진행 중..."
+                try {
+                    $proc = Start-Process -FilePath "winget" `
+                        -ArgumentList "install --id `"$pkgId`" -e --silent --accept-package-agreements --accept-source-agreements" `
+                        -PassThru -WindowStyle Hidden -ErrorAction Stop
+                    $proc.WaitForExit()
+                } catch {
+                    Bg-Log "  [오류] $displayName winget 실행 실패: $($_.Exception.Message)"
+                    return $false
+                }
+            } else {
+                Bg-Log "  [오류] winget 명령을 찾을 수 없어 [$displayName] ($pkgId) 설치를 건너뜁니다."
+                return $false
+            }
+
+            if ($proc.ExitCode -eq 0) {
+                Bg-Log "  [완료] $displayName 설치 성공"
+                return $true
+            } elseif ($proc.ExitCode -eq -1978335189) {
+                Bg-Log "  [확인] $displayName 은(는) 이미 최신 버전이 설치되어 있습니다."
+                return $true
+            } else {
+                Bg-Log "  [주의] $displayName 설치 종료 코드: $($proc.ExitCode)"
+                return $false
+            }
+        }
+
+        function Bg-FormatSize([long]$bytes) {
+            if ($bytes -ge 1GB) { return ("{0:N2} GB" -f ($bytes / 1GB)) }
+            elseif ($bytes -ge 1MB) { return ("{0:N1} MB" -f ($bytes / 1MB)) }
+            elseif ($bytes -ge 1KB) { return ("{0:N1} KB" -f ($bytes / 1KB)) }
+            else { return ("{0} B" -f $bytes) }
+        }
+
+        function Bg-GetPathSize([string[]]$patterns) {
+            [long]$total = 0
+            foreach ($pat in $patterns) {
+                if ($SyncHash.CancelRequested) { break }
+                if ([string]::IsNullOrWhiteSpace($pat)) { continue }
+                try {
+                    $resolved = @(Resolve-Path -Path $pat -ErrorAction SilentlyContinue)
+                    foreach ($rp in $resolved) {
+                        if ($SyncHash.CancelRequested) { break }
+                        try {
+                            $p = $rp.ProviderPath
+                            if (Test-Path -LiteralPath $p -PathType Container -ErrorAction SilentlyContinue) {
+                                $m = Get-ChildItem -LiteralPath $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum -ErrorAction SilentlyContinue
+                                if ($null -ne $m -and $null -ne $m.Sum) { $total += [long]$m.Sum }
+                            } elseif (Test-Path -LiteralPath $p -PathType Leaf -ErrorAction SilentlyContinue) {
+                                $fi = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+                                if ($null -ne $fi) { $total += [long]$fi.Length }
+                            }
+                        } catch {
+                            # 접근 거부(NetworkService/SYSTEM 잠금 경로 등)는 안전하게 건너뜀
+                        }
+                    }
+                } catch {
+                    # Resolve-Path 접근 거부 시 건너뜀
+                }
+            }
+            return $total
+        }
+
+        function Bg-ClearPathContents([string[]]$patterns) {
+            [long]$before = Bg-GetPathSize $patterns
+            foreach ($pat in $patterns) {
+                if ($SyncHash.CancelRequested) { break }
+                if ([string]::IsNullOrWhiteSpace($pat)) { continue }
+                try {
+                    $resolved = @(Resolve-Path -Path $pat -ErrorAction SilentlyContinue)
+                    foreach ($rp in $resolved) {
+                        if ($SyncHash.CancelRequested) { break }
+                        try {
+                            $p = $rp.ProviderPath
+                            if (Test-Path -LiteralPath $p -PathType Container -ErrorAction SilentlyContinue) {
+                                Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                                    try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+                                }
+                            } elseif (Test-Path -LiteralPath $p -PathType Leaf -ErrorAction SilentlyContinue) {
+                                Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+                            }
+                        } catch {}
+                    }
+                } catch {}
+            }
+            [long]$after = Bg-GetPathSize $patterns
+            $freed = $before - $after
+            if ($freed -lt 0) { $freed = 0 }
+            return [long]$freed
+        }
+
+        function Bg-GetCleanupTargetMap {
+            return @{
+                WuCache = @(
+                    "$env:SystemRoot\SoftwareDistribution\Download"
+                )
+                ShaderDo = @(
+                    "$env:SystemRoot\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
+                    "$env:ProgramData\Microsoft\Windows\DeliveryOptimization\Cache",
+                    "$env:LOCALAPPDATA\D3DSCache",
+                    "$env:LOCALAPPDATA\AMD\DxCache",
+                    "$env:LOCALAPPDATA\AMD\GLCache",
+                    "$env:LOCALAPPDATA\AMD\VkCache",
+                    "$env:LOCALAPPDATA\NVIDIA\DXCache",
+                    "$env:LOCALAPPDATA\NVIDIA\GLCache",
+                    "$env:LOCALAPPDATA\Intel\ShaderCache"
+                )
+                BrowserCache = @(
+                    "$env:LOCALAPPDATA\Google\Chrome\User Data\*\Cache\Cache_Data",
+                    "$env:LOCALAPPDATA\Google\Chrome\User Data\*\Code Cache",
+                    "$env:LOCALAPPDATA\Google\Chrome\User Data\*\GPUCache",
+                    "$env:LOCALAPPDATA\Microsoft\Edge\User Data\*\Cache\Cache_Data",
+                    "$env:LOCALAPPDATA\Microsoft\Edge\User Data\*\Code Cache",
+                    "$env:LOCALAPPDATA\Microsoft\Edge\User Data\*\GPUCache",
+                    "$env:LOCALAPPDATA\Naver\Naver Whale\User Data\*\Cache\Cache_Data",
+                    "$env:LOCALAPPDATA\Naver\Naver Whale\User Data\*\Code Cache",
+                    "$env:LOCALAPPDATA\Naver\Naver Whale\User Data\*\GPUCache"
+                )
+                DumpRecycle = @(
+                    "$env:ProgramData\Microsoft\Windows\WER\ReportArchive",
+                    "$env:ProgramData\Microsoft\Windows\WER\ReportQueue",
+                    "$env:LOCALAPPDATA\Microsoft\Windows\WER\ReportArchive",
+                    "$env:LOCALAPPDATA\CrashDumps",
+                    "$env:SystemRoot\Minidump"
+                )
+            }
+        }
+
+        function Bg-RunExternalCapture([string]$filePath, [string]$arguments) {
+            $tmpOut = Join-Path $env:TEMP ("w11opt_out_" + [Guid]::NewGuid().ToString("N") + ".txt")
+            $tmpErr = Join-Path $env:TEMP ("w11opt_err_" + [Guid]::NewGuid().ToString("N") + ".txt")
+            $exitCode = -1
+            $text = ""
+            try {
+                $proc = Start-Process -FilePath $filePath -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait `
+                    -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr
+                $exitCode = $proc.ExitCode
+                if (Test-Path $tmpOut) {
+                    $rawOut = [System.IO.File]::ReadAllText($tmpOut) -replace "`0", ""
+                    $text += $rawOut
+                }
+                if (Test-Path $tmpErr) {
+                    $rawErr = [System.IO.File]::ReadAllText($tmpErr) -replace "`0", ""
+                    if (-not [string]::IsNullOrWhiteSpace($rawErr)) {
+                        $text += "`r`n" + $rawErr
+                    }
+                }
+            } catch {
+                $text = $_.Exception.Message
+            } finally {
+                Remove-Item -Path $tmpOut -Force -ErrorAction SilentlyContinue
+                Remove-Item -Path $tmpErr -Force -ErrorAction SilentlyContinue
+            }
+            return @{ ExitCode = $exitCode; Output = $text }
+        }
+    }
+
+    # try / finally로 감싸 작업이 정상 종료되든 예외/중지되든 Bg-RestoreButtons가 반드시 실행되도록 보장
+    $wrappedScript = [scriptblock]::Create("try {`n$($ScriptBlock.ToString())`n} finally { Bg-RestoreButtons }")
+    $ps.AddScript($helperInit).AddScript($wrappedScript) | Out-Null
+
+    try {
+        $asyncResult = $ps.BeginInvoke()
+    } catch {
+        Write-UiLog "[오류] 백그라운드 작업 시작 실패: $($_.Exception.Message)"
+        try { $ps.Dispose() } catch {}
+        try { $rs.Close(); $rs.Dispose() } catch {}
+        Set-ActionButtonsEnabled $true
+        return
+    }
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(300)
+    $timer.Tag = @{ Timer = $timer; Ps = $ps; Rs = $rs; Async = $asyncResult; OnCompleted = $OnCompleted }
+    $timer.Add_Tick({
+        param($sender, $e)
+        $ctx = $sender.Tag
+        if ($ctx.Async.IsCompleted) {
+            $ctx.Timer.Stop()
+            try {
+                $ctx.Ps.EndInvoke($ctx.Async) | Out-Null
+            } catch {
+                Write-UiLog "[오류] 백그라운드 작업 종료 예외: $($_.Exception.Message)"
+            }
+            try {
+                if ($null -ne $ctx.Ps.Streams -and $null -ne $ctx.Ps.Streams.Error -and $ctx.Ps.Streams.Error.Count -gt 0) {
+                    foreach ($errRec in $ctx.Ps.Streams.Error) {
+                        $errMsg = if ($null -ne $errRec.Exception) { $errRec.Exception.Message } else { [string]$errRec }
+                        Write-UiLog "[오류] 백그라운드 오류 스트림: $errMsg"
+                    }
+                }
+            } catch {}
+            try { $ctx.Ps.Dispose() } catch {}
+            try { $ctx.Rs.Close(); $ctx.Rs.Dispose() } catch {}
+            Set-ActionButtonsEnabled $true
+            if ($null -ne $ctx.OnCompleted) {
+                try {
+                    & $ctx.OnCompleted
+                } catch {
+                    Write-UiLog "[오류] 완료 후 UI 처리 실패: $($_.Exception.Message)"
+                }
+            }
+        }
+    })
+    $timer.Start()
+}
+
+# 작업 중지(Cancel) 버튼 이벤트
+$SyncHash.BtnCancelTask.Add_Click({
+    if ($SyncHash.IsRunning) {
+        $SyncHash.CancelRequested = $true
+        $SyncHash.BtnCancelTask.IsEnabled = $false
+        Set-UiProgress $SyncHash.PrgMain.Value "중지 요청됨: 현재 진행 중인 단계가 끝나면 안전하게 중단합니다..."
+        Write-UiLog "[중지 요청] 사용자가 작업 중지를 요청했습니다. 현재 단계 완료 후 중단됩니다."
+    }
+})
+
+
+# 7. 사용자 설정(optimizer_config.json) 및 프로파일 가져오기/내보내기
+function Get-CurrentConfigData {
+    param([bool]$IncludeProfileMetadata = $false)
+
+    $checkedIds = @()
+    $appCbVar = Get-Variable -Name "AppCheckboxes" -Scope Script -ErrorAction SilentlyContinue
+    if ($null -ne $appCbVar -and $null -ne $appCbVar.Value) {
+        foreach ($cb in $appCbVar.Value) {
+            if ($null -ne $cb -and $cb.IsChecked -eq $true -and $null -ne $cb.Tag -and $null -ne $cb.Tag.Id) {
+                $checkedIds += [string]$cb.Tag.Id
+            }
+        }
+    }
+
+    $data = [ordered]@{}
+    if ($IncludeProfileMetadata) {
+        $data["ProfileVersion"] = "7.1"
+        $data["AppVersion"]     = "7.1.0.0"
+        $data["ExportedAt"]     = (Get-Date).ToString("o")
+    }
+
+    $data["AppTheme"]          = if ($script:CurrentAppTheme -eq "Dark") { "Dark" } else { "Light" }
+    $data["UiMode"]            = if ($script:CurrentUiMode -eq "Simple") { "Simple" } else { "Advanced" }
+    $data["RestorePoint"]      = [bool]$ChkRestorePoint.IsChecked
+    $data["RefreshRate"]       = [bool]$ChkRefreshRate.IsChecked
+    $data["Scale"]             = [bool]$ChkScale.IsChecked
+    $data["ScaleIndex"]        = [int]$CmbScale.SelectedIndex
+    $data["PowerGame"]         = [bool]$ChkPowerGame.IsChecked
+    $data["Bloatware"]         = [bool]$ChkBloatware.IsChecked
+    $data["Explorer"]          = [bool]$ChkExplorer.IsChecked
+    $data["ShowFileExt"]       = [bool]$ChkShowFileExt.IsChecked
+    $data["ClassicMenu"]       = [bool]$ChkClassicMenu.IsChecked
+    $data["SsdOpt"]            = [bool]$ChkSsdOpt.IsChecked
+    $data["PrivacyAds"]        = [bool]$ChkPrivacyAds.IsChecked
+    $data["Taskbar"]           = [bool]$ChkTaskbar.IsChecked
+    $data["TaskbarLeft"]       = [bool]$ChkTaskbarLeft.IsChecked
+    $data["StartAllApps"]      = [bool]$ChkStartAllApps.IsChecked
+    $data["DriverGuard"]       = [bool]$ChkDriverGuard.IsChecked
+    $data["FastDns"]           = [bool]$ChkFastDns.IsChecked
+    $data["DnsIndex"]          = [int]$CmbDnsProvider.SelectedIndex
+    $data["Wsl2"]              = [bool]$ChkWsl2.IsChecked
+    $data["Cleanup"]           = [bool]$ChkCleanup.IsChecked
+    $data["CleanWuCache"]      = [bool]$ChkCleanWuCache.IsChecked
+    $data["CleanShaderDo"]     = [bool]$ChkCleanShaderDo.IsChecked
+    $data["CleanBrowserCache"] = [bool]$ChkCleanBrowserCache.IsChecked
+    $data["CleanDumpRecycle"]  = [bool]$ChkCleanDumpRecycle.IsChecked
+    $data["RepairSfcDism"]     = [bool]$ChkRepairSfcDism.IsChecked
+    $data["WingetUpgrade"]     = [bool]$ChkWingetUpgrade.IsChecked
+    $data["NetStackReset"]     = [bool]$ChkNetStackReset.IsChecked
+    $data["UltimatePower"]     = [bool]$ChkUltimatePower.IsChecked
+    $data["MouseNoAccel"]      = [bool]$ChkMouseNoAccel.IsChecked
+    $data["DisableMpo"]        = [bool]$ChkDisableMpo.IsChecked
+    $data["EnableHags"]        = [bool]$ChkEnableHags.IsChecked
+    $data["LimitBgApps"]       = [bool]$ChkLimitBgApps.IsChecked
+    $data["BlockWuReboot"]     = [bool]$ChkBlockWuReboot.IsChecked
+    $data["UsbNoSuspend"]      = [bool]$ChkUsbNoSuspend.IsChecked
+    $data["VisualPerf"]        = [bool]$ChkVisualPerf.IsChecked
+    $data["ChromeMemTight"]    = [bool]$ChkChromeMemTight.IsChecked
+    $data["CheckedApps"]       = @($checkedIds)
+
+    return [PSCustomObject]$data
+}
+
+function Apply-ConfigData {
+    param($cfg)
+    if ($null -eq $cfg) { return }
+
+    $setBoolIfPresent = {
+        param($obj, [string]$propName, $checkbox)
+        if ($null -eq $checkbox) { return }
+        $prop = $obj.PSObject.Properties[$propName]
+        if ($null -ne $prop -and $null -ne $prop.Value) {
+            $checkbox.IsChecked = [bool]$prop.Value
+        }
+    }
+
+    $themeProp = $cfg.PSObject.Properties["AppTheme"]
+    if ($null -ne $themeProp -and $null -ne $themeProp.Value -and (-not [string]::IsNullOrWhiteSpace([string]$themeProp.Value))) {
+        $reqTheme = [string]$themeProp.Value
+        if ($reqTheme -eq "Dark" -or $reqTheme -eq "Light") {
+            Apply-AppTheme $reqTheme | Out-Null
+        } else {
+            Write-UiLog "[주의] 지원되지 않는 AppTheme 값('$reqTheme')이 감지되어 기본 Light 테마를 적용합니다."
+            Apply-AppTheme "Light" | Out-Null
+        }
+    } else {
+        Apply-AppTheme "Light" | Out-Null
+    }
+
+    & $setBoolIfPresent $cfg "RestorePoint"      $ChkRestorePoint
+    & $setBoolIfPresent $cfg "RefreshRate"       $ChkRefreshRate
+    & $setBoolIfPresent $cfg "Scale"             $ChkScale
+    & $setBoolIfPresent $cfg "PowerGame"         $ChkPowerGame
+    & $setBoolIfPresent $cfg "Bloatware"         $ChkBloatware
+    & $setBoolIfPresent $cfg "Explorer"          $ChkExplorer
+    & $setBoolIfPresent $cfg "ShowFileExt"       $ChkShowFileExt
+    & $setBoolIfPresent $cfg "ClassicMenu"       $ChkClassicMenu
+    & $setBoolIfPresent $cfg "SsdOpt"            $ChkSsdOpt
+    & $setBoolIfPresent $cfg "PrivacyAds"        $ChkPrivacyAds
+    & $setBoolIfPresent $cfg "Taskbar"           $ChkTaskbar
+    & $setBoolIfPresent $cfg "TaskbarLeft"       $ChkTaskbarLeft
+    & $setBoolIfPresent $cfg "StartAllApps"      $ChkStartAllApps
+    & $setBoolIfPresent $cfg "DriverGuard"       $ChkDriverGuard
+    & $setBoolIfPresent $cfg "FastDns"           $ChkFastDns
+    & $setBoolIfPresent $cfg "Wsl2"              $ChkWsl2
+    & $setBoolIfPresent $cfg "Cleanup"           $ChkCleanup
+    & $setBoolIfPresent $cfg "CleanWuCache"      $ChkCleanWuCache
+    & $setBoolIfPresent $cfg "CleanShaderDo"     $ChkCleanShaderDo
+    & $setBoolIfPresent $cfg "CleanBrowserCache" $ChkCleanBrowserCache
+    & $setBoolIfPresent $cfg "CleanDumpRecycle"  $ChkCleanDumpRecycle
+    & $setBoolIfPresent $cfg "RepairSfcDism"     $ChkRepairSfcDism
+    & $setBoolIfPresent $cfg "WingetUpgrade"     $ChkWingetUpgrade
+    & $setBoolIfPresent $cfg "NetStackReset"     $ChkNetStackReset
+    & $setBoolIfPresent $cfg "UltimatePower"     $ChkUltimatePower
+    & $setBoolIfPresent $cfg "MouseNoAccel"      $ChkMouseNoAccel
+    & $setBoolIfPresent $cfg "DisableMpo"        $ChkDisableMpo
+    & $setBoolIfPresent $cfg "EnableHags"        $ChkEnableHags
+    & $setBoolIfPresent $cfg "LimitBgApps"       $ChkLimitBgApps
+    & $setBoolIfPresent $cfg "BlockWuReboot"     $ChkBlockWuReboot
+    & $setBoolIfPresent $cfg "UsbNoSuspend"      $ChkUsbNoSuspend
+    & $setBoolIfPresent $cfg "VisualPerf"        $ChkVisualPerf
+    & $setBoolIfPresent $cfg "ChromeMemTight"    $ChkChromeMemTight
+
+    $scaleProp = $cfg.PSObject.Properties["ScaleIndex"]
+    if ($null -ne $scaleProp -and $null -ne $scaleProp.Value -and $CmbScale.Items.Count -gt 0) {
+        try {
+            $rawScale = [int]$scaleProp.Value
+            $maxScale = $CmbScale.Items.Count - 1
+            $clampedScale = [Math]::Max(0, [Math]::Min($maxScale, $rawScale))
+            if ($clampedScale -ne $rawScale) {
+                Write-UiLog "[주의] ScaleIndex($rawScale)가 유효 범위(0..$maxScale)를 벗어나 $clampedScale 으로 보정되었습니다."
+            }
+            $CmbScale.SelectedIndex = $clampedScale
+        } catch {
+            Write-UiLog "[주의] 잘못된 ScaleIndex 값으로 인해 기본값을 유지합니다."
+        }
+    }
+
+    $dnsProp = $cfg.PSObject.Properties["DnsIndex"]
+    if ($null -ne $dnsProp -and $null -ne $dnsProp.Value -and $CmbDnsProvider.Items.Count -gt 0) {
+        try {
+            $rawDns = [int]$dnsProp.Value
+            $maxDns = $CmbDnsProvider.Items.Count - 1
+            $clampedDns = [Math]::Max(0, [Math]::Min($maxDns, $rawDns))
+            if ($clampedDns -ne $rawDns) {
+                Write-UiLog "[주의] DnsIndex($rawDns)가 유효 범위(0..$maxDns)를 벗어나 $clampedDns 으로 보정되었습니다."
+            }
+            $CmbDnsProvider.SelectedIndex = $clampedDns
+        } catch {
+            Write-UiLog "[주의] 잘못된 DnsIndex 값으로 인해 기본값을 유지합니다."
+        }
+    }
+
+    $appsProp = $cfg.PSObject.Properties["CheckedApps"]
+    if ($null -ne $appsProp -and $null -ne $appsProp.Value) {
+        $targetApps = @($appsProp.Value)
+        $appCbVar = Get-Variable -Name "AppCheckboxes" -Scope Script -ErrorAction SilentlyContinue
+        if ($null -ne $appCbVar -and $null -ne $appCbVar.Value) {
+            foreach ($cb in $appCbVar.Value) {
+                if ($null -ne $cb -and $null -ne $cb.Tag -and $null -ne $cb.Tag.Id) {
+                    $cb.IsChecked = ($targetApps -contains [string]$cb.Tag.Id)
+                }
+            }
+        }
+    }
+}
+
+function Save-UserConfig {
+    try {
+        $cfg = Get-CurrentConfigData -IncludeProfileMetadata $false
+        $json = $cfg | ConvertTo-Json -Depth 4
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($ConfigFilePath, $json, $utf8NoBom)
+        Write-UiLog "[설정 저장] 현재 옵션 구성이 저장되었습니다: $ConfigFilePath"
+        return $true
+    } catch {
+        Write-UiLog "[오류] 설정 파일 저장 실패: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+function Load-UserConfig($silent = $false) {
+    if (-not (Test-Path $ConfigFilePath)) {
+        if (-not $silent) {
+            [System.Windows.MessageBox]::Show("저장된 설정 파일(optimizer_config.json)이 없습니다.`n먼저 상단의 [설정 저장] 버튼을 눌러 구성을 저장해 주세요.", "안내", "OK", "Information")
+        }
+        return $false
+    }
+    try {
+        $rawText = [System.IO.File]::ReadAllText($ConfigFilePath, [System.Text.Encoding]::UTF8)
+        if ([string]::IsNullOrWhiteSpace($rawText)) { throw "설정 파일이 비어 있습니다." }
+        $cfg = $rawText | ConvertFrom-Json
+        if ($null -eq $cfg -or ($cfg -is [System.Array]) -or (-not ($cfg -is [PSCustomObject]))) {
+            throw "유효한 설정 JSON 객체 형식이 아닙니다."
+        }
+        Apply-ConfigData $cfg
+        if (Get-Command Update-OptimizationStatusBadges -ErrorAction SilentlyContinue) {
+            Update-OptimizationStatusBadges
+        }
+        Write-UiLog "[설정 로드] 저장된 사용자 설정(optimizer_config.json)을 불러왔습니다."
+        return $true
+    } catch {
+        Write-UiLog "[오류] 설정 파일 불러오기 실패: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+function Export-UserProfile([string]$FilePath) {
+    if ([string]::IsNullOrWhiteSpace($FilePath)) {
+        Write-UiLog "[오류] 프로파일 내보내기 경로가 비어 있습니다."
+        return $false
+    }
+    try {
+        $parentDir = Split-Path -Path $FilePath -Parent
+        if (-not [string]::IsNullOrWhiteSpace($parentDir) -and (-not (Test-Path $parentDir))) {
+            New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+        }
+        $profileObj = Get-CurrentConfigData -IncludeProfileMetadata $true
+        $json = $profileObj | ConvertTo-Json -Depth 4
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($FilePath, $json, $utf8NoBom)
+        Write-UiLog "[프로필 내보내기] 현재 테마($($profileObj.AppTheme)), 옵션 및 앱 구성을 내보냈습니다: $FilePath"
+        return $true
+    } catch {
+        Write-UiLog "[오류] 프로파일 내보내기 실패: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+function Import-UserProfile([string]$FilePath) {
+    if ([string]::IsNullOrWhiteSpace($FilePath)) {
+        Write-UiLog "[오류] 프로파일 가져오기 경로가 비어 있습니다."
+        return $false
+    }
+    if (-not (Test-Path -Path $FilePath -PathType Leaf)) {
+        Write-UiLog "[오류] 프로파일 파일을 찾을 수 없습니다: $FilePath"
+        return $false
+    }
+    try {
+        $rawText = [System.IO.File]::ReadAllText($FilePath, [System.Text.Encoding]::UTF8)
+        if ([string]::IsNullOrWhiteSpace($rawText)) {
+            throw "프로파일 파일 내용이 비어 있습니다."
+        }
+        $raw = $rawText | ConvertFrom-Json
+        if ($null -eq $raw -or ($raw -is [System.Array]) -or (-not ($raw -is [PSCustomObject]))) {
+            throw "올바른 JSON 프로파일 객체가 아닙니다."
+        }
+
+        $knownKeys = @(
+            "AppTheme", "RestorePoint", "RefreshRate", "Scale", "ScaleIndex",
+            "PowerGame", "Bloatware", "Explorer", "ShowFileExt", "ClassicMenu",
+            "SsdOpt", "PrivacyAds", "Taskbar", "TaskbarLeft", "StartAllApps",
+            "DriverGuard", "FastDns", "DnsIndex", "Wsl2", "Cleanup",
+            "CleanWuCache", "CleanShaderDo", "CleanBrowserCache", "CleanDumpRecycle",
+            "RepairSfcDism", "WingetUpgrade", "NetStackReset", "UltimatePower",
+            "MouseNoAccel", "DisableMpo", "EnableHags", "LimitBgApps",
+            "BlockWuReboot", "UsbNoSuspend", "VisualPerf", "CheckedApps"
+        )
+        $hasKnownKey = $false
+        foreach ($k in $knownKeys) {
+            if ($null -ne $raw.PSObject.Properties[$k]) {
+                $hasKnownKey = $true
+                break
+            }
+        }
+        if (-not $hasKnownKey) {
+            throw "Win11_Optimizer_Pro 프로파일 키가 없는 JSON 파일입니다."
+        }
+
+        $verProp = $raw.PSObject.Properties["ProfileVersion"]
+        if ($null -ne $verProp -and $null -ne $verProp.Value) {
+            $verStr = [string]$verProp.Value
+            if ($verStr -notmatch '^7\.') {
+                throw "지원하지 않는 프로파일 버전입니다: $verStr"
+            }
+        }
+
+        Apply-ConfigData $raw
+        if (Get-Command Update-OptimizationStatusBadges -ErrorAction SilentlyContinue) {
+            Update-OptimizationStatusBadges
+        }
+        $appCount = if ($null -ne $raw.PSObject.Properties["CheckedApps"] -and $null -ne $raw.CheckedApps) { @($raw.CheckedApps).Count } else { 0 }
+        Write-UiLog "[프로필 가져오기] 프로파일을 성공적으로 적용했습니다 (테마: $($script:CurrentAppTheme), 선택 앱: ${appCount}개) - $FilePath"
+        return $true
+    } catch {
+        Write-UiLog "[오류] 프로파일 가져오기 실패: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+$BtnSaveConfig.Add_Click({
+    if (Save-UserConfig) {
+        [System.Windows.MessageBox]::Show("현재 체크한 모든 옵션과 UI 테마, 앱 선택 상태가 'optimizer_config.json'에 저장되었습니다.", "설정 저장 완료", "OK", "Information")
+    } else {
+        [System.Windows.MessageBox]::Show("설정 저장 중 오류가 발생했습니다. 실행 로그를 확인해 주세요.", "저장 실패", "OK", "Error")
+    }
+})
+
+$BtnLoadConfig.Add_Click({
+    Load-UserConfig -silent $false | Out-Null
+})
+
+$SyncHash.BtnExportProfile.Add_Click({
+    if ($SyncHash.IsRunning) { return }
+    try {
+        $dlg = New-Object System.Windows.Forms.SaveFileDialog
+        $dlg.Title = "Win11_Optimizer_Pro 프로파일 내보내기"
+        $dlg.Filter = "JSON 프로파일 (*.json)|*.json|모든 파일 (*.*)|*.*"
+        $dlg.DefaultExt = "json"
+        $dlg.InitialDirectory = $ScriptDir
+        $dlg.FileName = "Win11_Optimizer_Profile_$(Get-Date -Format 'yyyyMMdd').json"
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            if (Export-UserProfile -FilePath $dlg.FileName) {
+                [System.Windows.MessageBox]::Show("현재 설정과 테마가 프로파일 파일로 저장되었습니다.`n$($dlg.FileName)", "프로파일 내보내기 완료", "OK", "Information")
+            } else {
+                [System.Windows.MessageBox]::Show("프로파일 내보내기에 실패했습니다. 로그를 확인해 주세요.", "내보내기 오류", "OK", "Error")
+            }
+        }
+    } catch {
+        Write-UiLog "[오류] 프로파일 내보내기 대화상자 오류: $($_.Exception.Message)"
+    }
+})
+
+$SyncHash.BtnImportProfile.Add_Click({
+    if ($SyncHash.IsRunning) { return }
+    try {
+        $dlg = New-Object System.Windows.Forms.OpenFileDialog
+        $dlg.Title = "Win11_Optimizer_Pro 프로파일 가져오기"
+        $dlg.Filter = "JSON 프로파일 (*.json)|*.json|모든 파일 (*.*)|*.*"
+        $dlg.DefaultExt = "json"
+        $dlg.InitialDirectory = $ScriptDir
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            if (Import-UserProfile -FilePath $dlg.FileName) {
+                [System.Windows.MessageBox]::Show("프로파일을 불러와 모든 옵션과 UI 테마를 적용했습니다.", "프로파일 가져오기 완료", "OK", "Information")
+            } else {
+                [System.Windows.MessageBox]::Show("유효한 프로파일 파일이 아니거나 불러오기에 실패했습니다. 로그를 확인해 주세요.", "가져오기 오류", "OK", "Warning")
+            }
+        }
+    } catch {
+        Write-UiLog "[오류] 프로파일 가져오기 대화상자 오류: $($_.Exception.Message)"
+    }
+})
+
+
+# 최적화 항목 현재 적용 상태 자동 감지 및 주간 예약 상태 조회
+function Get-RegValueSafe([string]$regPath, [string]$valName) {
+    try {
+        if (Test-Path $regPath) {
+            $item = Get-ItemProperty -Path $regPath -Name $valName -ErrorAction SilentlyContinue
+            if ($null -ne $item) { return $item.$valName }
+        }
+    } catch {}
+    return $null
+}
+
+function Set-OptBadge($cb, [bool]$isApplied) {
+    if ($null -eq $cb) { return }
+    if ($null -eq $cb.Tag) {
+        $cb.Tag = ($cb.Content.ToString()).Trim()
+    }
+    $baseLabel = [string]$cb.Tag
+    if ($isApplied) {
+        $cb.Content = "$baseLabel [적용됨]"
+        $cb.Foreground = (Get-ThemeBrush "BrushSuccessText" "#047857")
+    } else {
+        $cb.Content = $baseLabel
+        $cb.Foreground = (Get-ThemeBrush "BrushTextPrimary" "#0F172A")
+    }
+}
+
+function Update-OptimizationStatusBadges {
+    try {
+        $advPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+        Set-OptBadge $ChkExplorer      ((Get-RegValueSafe $advPath "LaunchTo") -eq 1)
+        Set-OptBadge $ChkShowFileExt   (((Get-RegValueSafe $advPath "HideFileExt") -eq 0) -and ((Get-RegValueSafe $advPath "Hidden") -eq 1))
+        Set-OptBadge $ChkClassicMenu   (Test-Path "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32")
+        Set-OptBadge $ChkPrivacyAds    (((Get-RegValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer" "HideRecommendedSection") -eq 1) -or ((Get-RegValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo" "Enabled") -eq 0))
+        Set-OptBadge $ChkTaskbar       (((Get-RegValueSafe $advPath "TaskbarDa") -eq 0) -and ((Get-RegValueSafe $advPath "ShowCopilotButton") -eq 0))
+        Set-OptBadge $ChkTaskbarLeft   ((Get-RegValueSafe $advPath "TaskbarAl") -eq 0)
+        Set-OptBadge $ChkDriverGuard   ((Get-RegValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" "ExcludeWUDriversInQualityUpdate") -eq 1)
+        Set-OptBadge $ChkMouseNoAccel  ((Get-RegValueSafe "HKCU:\Control Panel\Mouse" "MouseSpeed") -eq "0")
+        Set-OptBadge $ChkDisableMpo    ((Get-RegValueSafe "HKLM:\SOFTWARE\Microsoft\Windows\Dwm" "OverlayTestMode") -eq 5)
+        Set-OptBadge $ChkEnableHags    ((Get-RegValueSafe "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" "HwSchMode") -eq 2)
+        Set-OptBadge $ChkLimitBgApps   (((Get-RegValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications" "GlobalUserDisabled") -eq 1) -or ((Get-RegValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy" "LetAppsRunInBackground") -eq 2))
+        Set-OptBadge $ChkBlockWuReboot ((Get-RegValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" "NoAutoRebootWithLoggedOnUsers") -eq 1)
+        Set-OptBadge $ChkVisualPerf    (((Get-RegValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "EnableTransparency") -eq 0) -and ((Get-RegValueSafe "HKCU:\Control Panel\Desktop\WindowMetrics" "MinAnimate") -eq "0"))
+        Set-OptBadge $ChkChromeMemTight (((Get-RegValueSafe "HKLM:\SOFTWARE\Policies\Google\Chrome" "HighEfficiencyModeEnabled") -eq 1) -and ((Get-RegValueSafe "HKLM:\SOFTWARE\Policies\Google\Chrome" "BackgroundModeEnabled") -eq 0))
+    } catch {}
+}
+
+function Update-SchedulerStatus {
+    try {
+        $task = Get-ScheduledTask -TaskName "Win11_Optimizer_WeeklyMaint" -ErrorAction SilentlyContinue
+        if ($null -ne $task) {
+            $SyncHash.TxtSchedStatus.Text = "주간 자동 정리 예약: 등록됨 (매주 일요일 10:00)"
+            $SyncHash.TxtSchedStatus.Foreground = (Get-ThemeBrush "BrushSuccessText" "#047857")
+        } else {
+            $SyncHash.TxtSchedStatus.Text = "주간 자동 정리 예약: 미등록"
+            $SyncHash.TxtSchedStatus.Foreground = (Get-ThemeBrush "BrushCardPurpleTitle" "#5B21B6")
+        }
+    } catch {
+        $SyncHash.TxtSchedStatus.Text = "주간 자동 정리 예약: 확인 불가"
+        $SyncHash.TxtSchedStatus.Foreground = (Get-ThemeBrush "BrushTextMuted" "#64748B")
+    }
+}
+
+$BtnRefreshStatus.Add_Click({
+    Update-OptimizationStatusBadges
+    Update-SchedulerStatus
+    Update-DefenderStatus | Out-Null
+    Write-UiLog "[상태 감지] 현재 PC 레지스트리 및 예약 작업 적용 상태를 새로고침했습니다."
+    Set-UiProgress 0 "현재 PC 최적화 적용 상태 새로고침 완료"
+})
+
+# 실시간 리소스 미니 바 타이머 (Win32 API 기반 무지연 갱신)
+$script:LiveMetricsTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:LiveMetricsTimer.Interval = [TimeSpan]::FromMilliseconds(2500)
+$script:LiveMetricsTimer.Add_Tick({
+    try {
+        $cpuPct = [SystemToolsHelper]::GetCpuUsagePercent()
+        $mem    = [SystemToolsHelper]::GetMemorySnapshotGB()
+        $totGb  = "{0:N1}" -f $mem[0]
+        $usedGb = "{0:N1}" -f $mem[1]
+        $memPct = [int]$mem[3]
+        $sysDrv = New-Object System.IO.DriveInfo($env:SystemDrive)
+        $freeGb = "{0:N1}" -f ($sysDrv.AvailableFreeSpace / 1GB)
+        $TxtLiveMetrics.Text = "실시간 모니터  |  CPU: ${cpuPct}%   ·   RAM: ${usedGb} / ${totGb} GB (${memPct}%)   ·   $($env:SystemDrive) 여유: ${freeGb} GB"
+    } catch {}
+})
+$window.Add_Closing({
+    param($sender, $e)
+    if ($SyncHash.IsRunning) {
+        $ans = [System.Windows.MessageBox]::Show(
+            "현재 백그라운드 작업이 실행 중입니다.`n작업을 중지하고 프로그램을 종료하시겠습니까?",
+            "작업 진행 중 종료 확인", "YesNo", "Warning"
+        )
+        if ($ans -ne "Yes") {
+            $e.Cancel = $true
+            return
+        }
+        $SyncHash.CancelRequested = $true
+    }
+})
+$window.Add_Closed({
+    $SyncHash.CancelRequested = $true
+    try { if ($null -ne $script:LiveMetricsTimer) { $script:LiveMetricsTimer.Stop() } } catch {}
+})
+
+# 창이 렌더링되기 직전 저장된 앱 UI 테마 선적용 (깜빡임 방지)
+$window.Add_SourceInitialized({
+    $initTheme = "Light"
+    try {
+        if (Test-Path $ConfigFilePath) {
+            $rawCfgText = [System.IO.File]::ReadAllText($ConfigFilePath, [System.Text.Encoding]::UTF8)
+            if (-not [string]::IsNullOrWhiteSpace($rawCfgText)) {
+                $preCfg = $rawCfgText | ConvertFrom-Json
+                if ($null -ne $preCfg -and $null -ne $preCfg.PSObject.Properties["AppTheme"]) {
+                    $t = [string]$preCfg.AppTheme
+                    if ($t -eq "Dark" -or $t -eq "Light") { $initTheme = $t }
+                }
+            }
+        }
+    } catch {}
+    Apply-AppTheme $initTheme | Out-Null
+
+    $initUiMode = "Simple"
+    try {
+        if ($null -ne $preCfg -and $null -ne $preCfg.PSObject.Properties["UiMode"]) {
+            $m = [string]$preCfg.UiMode
+            if ($m -eq "Simple" -or $m -eq "Advanced") { $initUiMode = $m }
+        }
+    } catch {}
+    Apply-UiMode $initUiMode | Out-Null
+
+    # 모니터 작업 영역(해상도·배율)에 맞춰 스크롤이 생기지 않는 최적 높이로 자동 조정
+    # 저해상도/고배율 환경에서는 작업 영역을 넘지 않게 클램핑되며, 내부 ScrollViewer(Auto)가 자동으로 스크롤바를 표시함
+    try {
+        $wa = [System.Windows.SystemParameters]::WorkArea
+        if ($null -ne $wa -and $wa.Height -gt 0 -and $wa.Width -gt 0) {
+            $maxAvailH = [Math]::Max($window.MinHeight, [Math]::Floor($wa.Height - 12))
+            $maxAvailW = [Math]::Max($window.MinWidth,  [Math]::Floor($wa.Width  - 20))
+            $window.Height = [Math]::Min(1040, $maxAvailH)
+            $window.Width  = [Math]::Min(960,  $maxAvailW)
+            $window.Left   = $wa.Left + [Math]::Max(0, [Math]::Floor(($wa.Width  - $window.Width)  / 2))
+            $window.Top    = $wa.Top  + [Math]::Max(0, [Math]::Floor(($wa.Height - $window.Height) / 2))
+        }
+    } catch {}
+})
+
+# 창이 완전히 렌더링된 후 초기 상태 확인 및 이벤트 바인딩
+$script:HasScannedApps = $false
+$window.Add_ContentRendered({
+    Update-DefenderStatus | Out-Null
+    Load-UserConfig -silent $true | Out-Null
+    Update-OptimizationStatusBadges
+    Update-SchedulerStatus
+    [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
+    $script:LiveMetricsTimer.Start()
+
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.1 Pro)"
+    Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
+    Write-UiLog "로그 파일 저장 경로: $LogFilePath"
+
+    $MainTabControl.Add_SelectionChanged({
+        if ($null -ne $MainTabControl.SelectedItem -and $MainTabControl.SelectedItem -eq $TabApps -and (-not $script:HasScannedApps) -and (-not $SyncHash.IsRunning)) {
+            $script:HasScannedApps = $true
+            Scan-InstalledAppsStatus -SilentIfBusy $true
+        }
+    })
+})
+
+
+# 공통 하단 바 (로그 폴더 / PC 재부팅 / PC 종료)
+function Show-TabHelpDialog {
+    param(
+        [string]$TabTitle,
+        [string]$SummaryText,
+        [string]$BodyText
+    )
+    [xml]$helpXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="사용법 안내"
+        Height="470" Width="620" WindowStartupLocation="CenterOwner" ResizeMode="CanResizeWithGrip"
+        Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Border Grid.Row="0" Background="{DynamicResource BrushTabBarBg}" BorderBrush="{DynamicResource BrushCardBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock x:Name="TxtHelpTitle" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource BrushAccentPrimary}"/>
+                <TextBlock x:Name="TxtHelpSummary" FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+            </StackPanel>
+        </Border>
+        <Border Grid.Row="1" Background="{DynamicResource BrushTabActiveBg}" BorderBrush="{DynamicResource BrushCardBorder}" BorderThickness="1" CornerRadius="8" Padding="12">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <TextBlock x:Name="TxtHelpBody" FontSize="12" LineHeight="21" Foreground="{DynamicResource BrushTextPrimary}" TextWrapping="Wrap"/>
+            </ScrollViewer>
+        </Border>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button x:Name="BtnHelpClose" Content="닫기" Width="88" Height="32"
+                    Background="{DynamicResource BrushAccentPrimary}" Foreground="{DynamicResource BrushAccentForeground}" FontWeight="Bold" BorderThickness="0"/>
+        </StackPanel>
+    </Grid>
+</Window>
+"@
+    $hRdr = New-Object System.Xml.XmlNodeReader $helpXaml
+    $hDlg = [Windows.Markup.XamlReader]::Load($hRdr)
+    $hDlg.Owner = $window
+    $hDlg.Title = "$TabTitle - 사용법 안내"
+    Apply-WindowTheme $hDlg $script:CurrentAppTheme
+    $hDlg.FindName("TxtHelpTitle").Text   = $TabTitle
+    $hDlg.FindName("TxtHelpSummary").Text = $SummaryText
+    $hDlg.FindName("TxtHelpBody").Text    = $BodyText
+    $hDlg.FindName("BtnHelpClose").Add_Click({ $hDlg.Close() })
+    $hDlg.ShowDialog() | Out-Null
+}
+
+$BtnHelpTab1.Add_Click({
+    Show-TabHelpDialog `
+        -TabTitle "1번 탭: 시스템 · 네트워크 최적화" `
+        -SummaryText "Windows 11 초기 설치 직후 성능·UI·네트워크·개발 환경을 한 번에 최적화하는 탭입니다." `
+        -BodyText @"
+[권장 사용 순서]
+1. 처음 사용하신다면 상단의 [권장 기본 세팅] 또는 [게이밍 최대 성능] 프리셋을 클릭하세요.
+2. '시스템 복원 지점 생성' 항목은 안전을 위해 가급적 체크를 유지하는 것을 권장합니다.
+3. 항목 옆의 [적용됨] / [미적용] 배지로 현재 PC의 상태를 확인할 수 있습니다.
+4. 하단의 [선택한 최적화 항목 일괄 적용하기] 버튼을 눌러 실행합니다.
+
+[주요 카드 설명]
+• [A] 안전장치 및 하드웨어 성능: 복원 지점, 최고 성능 전원 계획, 고속 시작 해제, 최대 절전(hiberfil.sys) 비활성화.
+• [B] UI 및 탐색기 환경: 클래식 우클릭 메뉴, 확장자·숨김 파일 표시, 작업표시줄 좌측 정렬 등.
+• [C] 네트워크 및 프라이버시: Cloudflare/Google DNS, TCP/IP 튜닝, 텔레메트리·광고·원드라이브 정리.
+• [D] 시스템 정리 및 개발 환경: 임시 파일 정리, Windows.old 삭제, WSL2 + Ubuntu 설치.
+
+[참고 및 안전 팁]
+• 모든 변경 사항은 3번 탭 [보안 · 원상복구]에서 개별 또는 일괄 원상복구할 수 있습니다.
+• 작업 중에도 하단 [작업 중지] 버튼으로 안전하게 중단할 수 있습니다.
+"@
+})
+
+$BtnHelpTab2.Add_Click({
+    Show-TabHelpDialog `
+        -TabTitle "2번 탭: 드라이버 · 앱 & 60fps" `
+        -SummaryText "PC 하드웨어 자동 감지, 필수 드라이버 설치, AMD 60fps 세팅, 필수 앱 원클릭 배포 탭입니다." `
+        -BodyText @"
+[권장 사용 순서]
+1. 상단 하드웨어 감지 결과(CPU / 메인보드 / GPU)를 확인합니다.
+2. [감지된 필수 드라이버 원클릭 자동 설치]로 칩셋·그래픽·오디오 드라이버를 설치합니다.
+3. AMD 라데온 GPU로 팟플레이어 60fps 영상 보간을 쓰신다면 [AMD 60프레임 원클릭 세팅]을 실행하세요. (offline_packages 로컬 설치 파일 우선 사용)
+4. 하단 앱 목록에서 [설치 상태 스캔]을 누르면 이미 설치된 앱에 [설치됨] 표시가 뜹니다.
+5. 필요한 앱만 체크한 뒤 [선택한 필수 유틸리티 및 런타임 일괄 자동 설치하기]를 클릭하세요.
+
+[참고 및 안전 팁]
+• 앱 목록은 실행 폴더의 apps.json 파일을 수정해 자유롭게 추가/삭제할 수 있습니다.
+• offline_packages 폴더에 설치 파일이 있으면 온라인 다운로드보다 먼저 사용합니다.
+• 드라이버 설치 후에는 시스템 안정화를 위해 PC 재부팅을 권장합니다.
+"@
+})
+
+$BtnHelpTab3.Add_Click({
+    Show-TabHelpDialog `
+        -TabTitle "3번 탭: 보안 · 원상복구" `
+        -SummaryText "Windows Defender 실시간 보호 제어, 예외 폴더 등록, 그리고 모든 최적화 설정의 대칭 복원 탭입니다." `
+        -BodyText @"
+[Windows Defender 제어]
+• [실시간 감시 ON / OFF]: 작업 중 일시적으로 실시간 감시를 끄거나 다시 켤 수 있습니다.
+• [예외 폴더 추가]: 신뢰할 수 있는 작업/도구 폴더를 Defender 검사 제외 목록에 등록합니다.
+• 변조 보호(Tamper Protection)가 켜져 있으면 [Windows 보안 열기]에서 직접 끄셔야 합니다.
+
+[대칭 원상복구 사용법]
+1. 1번 탭·4번 탭(서비스 경량화)·5번 탭(방화벽 규칙)에서 변경한 항목 중 되돌릴 항목만 체크하세요.
+2. 상단 [전체 선택] / [전체 해제]로 빠르게 선택할 수 있습니다.
+3. 하단 [체크한 항목만 순정 상태로 되돌리기] 버튼을 눌러 Windows 기본값으로 복원합니다.
+
+[참고 및 안전 팁]
+• 서비스 경량화 복원은 백업된 원래 시작 유형으로 자동 복원합니다.
+• 방화벽 규칙 복원은 이 도구가 생성한 'Win11Opt_' 규칙만 안전하게 제거합니다.
+"@
+})
+
+$BtnHelpTab4.Add_Click({
+    Show-TabHelpDialog `
+        -TabTitle "4번 탭: PC 유지보수 & 진단" `
+        -SummaryText "정밀 캐시 클리너, DISM/SFC 복구, 시작프로그램·Windows 서비스 경량화, PC 건강 진단 탭입니다." `
+        -BodyText @"
+[권장 사용 순서]
+1. 상단 [정리 가능 용량 스캔]을 눌러 삭제 가능한 캐시 크기를 먼저 확인합니다.
+2. [일상 유지보수 권장] 프리셋을 누르거나 원하는 항목을 체크한 뒤 하단 [실행하기]를 클릭하세요.
+
+[주요 카드 설명]
+• [A] 정밀 디스크 · 캐시 클리너: Windows Update 캐시, GPU 셰이더, 크래시 덤프, 브라우저 캐시 등을 안전하게 정리합니다.
+• [B] 시스템 무결성 · 업데이트: DISM + SFC 시스템 파일 복구, winget 앱 일괄 업데이트, 드라이브 최적화(TRIM).
+• [C] 시작프로그램 · 서비스 경량화: 부팅 지연 앱 비활성화(백업 보관) 및 불필요한 Windows 서비스 경량화 매니저(핵심 OS 서비스 29종 자동 보호).
+• [D] PC 건강 정밀 진단: SSD 건강·온도, 드라이브 잔여 공간, 최근 블루스크린(BSOD) 분석, 노트북 배터리 수명 리포트.
+
+[참고 및 안전 팁]
+• 서비스 경량화 변경 내용은 3번 탭에서 언제든 원래 상태로 복원할 수 있습니다.
+"@
+})
+
+$BtnHelpTab5.Add_Click({
+    Show-TabHelpDialog `
+        -TabTitle "5번 탭: 백업 · 유틸리티" `
+        -SummaryText "포맷 전/후 백업·마이그레이션, 정품인증 백업/복구, 안전 대용량 정리, DNS·방화벽·편의 도구 탭입니다." `
+        -BodyText @"
+[주요 카드 설명]
+• [A] 포맷 전/후 백업 & 마이그레이션:
+  - [포맷 전 일괄 백업 / 포맷 후 일괄 복원]: USB/D드라이브의 PreFormat_Bundle 폴더 하나로 드라이버·Wi-Fi·앱목록·정품인증(키·토큰)·프로파일·NPKI 인증서를 통째로 백업하거나 포맷 후 한 번에 복원합니다.
+  - 드라이버·Wi-Fi 프로필·설치 앱(winget)을 개별 백업하거나 포맷 후 원클릭으로 복원할 수 있습니다.
+• [B] Windows 라이선스 & HTML 종합 리포트:
+  - [정품 인증 조회 · 백업]: OS 에디션, OEM/레지스트리 키, 로컬 인증 토큰(spp\store\2.0)을 백업합니다.
+  - [정품 인증 복구]: 백업 폴더에서 토큰과 키를 복원하고 온라인 인증(slmgr /ato)을 시도합니다. (복구 전 자동 스냅샷 저장)
+  - [HTML 종합 리포트]: PC 사양·SSD·용량·BSOD·라이선스를 한눈에 보는 웹 리포트를 생성합니다.
+• [C] 메모리 · 대용량 파일 · DNS · 방화벽:
+  - [대용량 파일 탐색]: 시스템·프로그램·가상디스크 파일을 자동 제외하고 안전하게 삭제 가능한 500MB+ 파일만 찾아 휴지통으로 삭제합니다.
+  - [DNS 속도 비교]: 주요 공용 DNS 응답 속도를 측정하고 가장 빠른 DNS를 바로 적용할 수 있습니다.
+  - [방화벽 관리자]: 위험 포트 차단 프리셋 및 사용자 지정 포트 규칙을 안전하게 관리합니다.
+• [D] Windows 11 고급 편의 & 주간 자동 유지보수:
+  - Windows Update 14일 일시 중지, OS 다크/라이트 모드, 매주 자동 정리 예약 작업을 설정합니다.
+
+[팁]
+• 실행 로그 상단의 [로그파일 정리] 버튼으로 쌓인 과거 로그 파일을 휴지통으로 깔끔하게 비울 수 있습니다.
+"@
+})
+
+# ==============================================================================
+# 간단 모드 (원키 자동화) <-> 어드밴스드 모드 전환 및 원키 실행 엔진
+# ==============================================================================
+$script:CurrentUiMode = "Simple"
+
+function Apply-UiMode([string]$ModeName = "Simple") {
+    $target = if ($ModeName -eq "Simple") { "Simple" } else { "Advanced" }
+    $script:CurrentUiMode = $target
+    if ($target -eq "Simple") {
+        $MainTabControl.Visibility = [System.Windows.Visibility]::Collapsed
+        $SyncHash.SimpleModePanel.Visibility = [System.Windows.Visibility]::Visible
+        $SyncHash.BtnUiModeToggle.Content = "어드밴스드 모드"
+        $SyncHash.BtnUiModeToggle.ToolTip = "5개 탭에서 세부 항목을 직접 선택하는 어드밴스드 모드로 전환합니다. (단축키: F2)"
+    } else {
+        $MainTabControl.Visibility = [System.Windows.Visibility]::Visible
+        $SyncHash.SimpleModePanel.Visibility = [System.Windows.Visibility]::Collapsed
+        $SyncHash.BtnUiModeToggle.Content = "간단 모드"
+        $SyncHash.BtnUiModeToggle.ToolTip = "간단 모드(원키 자동 실행)로 전환합니다. (단축키: F2)"
+    }
+    return $target
+}
+
+function Invoke-UiButtonClick($btn) {
+    if ($null -ne $btn) {
+        $btn.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+    }
+}
+
+$SyncHash.BtnUiModeToggle.Add_Click({
+    $nextMode = if ($script:CurrentUiMode -eq "Simple") { "Advanced" } else { "Simple" }
+    Apply-UiMode $nextMode | Out-Null
+    Write-UiLog "[모드 전환] $(if ($nextMode -eq 'Simple') { '간단 모드 (원키 자동화)' } else { '어드밴스드 모드 (세부 선택)' })로 전환되었습니다."
+    try { Save-UserConfig } catch {}
+})
+
+$BtnSwitchToAdvanced.Add_Click({
+    Apply-UiMode "Advanced" | Out-Null
+    Write-UiLog "[모드 전환] 어드밴스드 모드 (세부 선택)로 전환되었습니다."
+    try { Save-UserConfig } catch {}
+})
+
+$BtnHelpSimple.Add_Click({
+    Show-TabHelpDialog `
+        -TabTitle "간단 모드: 원키 자동화 대시보드" `
+        -SummaryText "개별 옵션을 일일이 고르지 않고 목적에 맞는 버튼 1번으로 전체 과정을 자동 실행하는 모드입니다." `
+        -BodyText @"
+[6대 원키 자동화 안내]
+1. 포맷 직후 원키 풀세팅: 복원 지점 생성 -> 권장 시스템·UI·네트워크 최적화 -> 감지된 드라이버 설치 -> apps.json 필수 앱 일괄 설치까지 한 번에 진행합니다.
+2. 게이밍 최대 성능 원키: 최고 성능 전원, MPO 해제, HAGS, 마우스 가속 해제, 백그라운드 앱 제한, 네트워크 튜닝을 즉시 적용합니다.
+3. 일상 PC 원키 쾌적화: 캐시/휴지통 정리 + 드라이브 최적화(TRIM) + winget 앱 업데이트를 한 번에 실행합니다.
+4. 포맷 전 원키 일괄 백업: 드라이버·Wi-Fi·앱목록·정품인증(키·토큰)·프로파일·NPKI 인증서를 USB/D드라이브에 통째로 백업합니다.
+5. 포맷 후 원키 일괄 복원: 백업한 PreFormat_Bundle 폴더를 선택해 위 항목을 한 번에 복원합니다.
+6. 순정 상태 원키 복구: 이 도구로 변경한 모든 설정을 Windows 11 기본값으로 되돌립니다.
+
+[단축키]
+• F1: 현재 화면 사용법 안내 열기
+• F2: 간단 모드 <-> 어드밴스드 모드 즉시 전환
+• Esc: 실행 중인 백그라운드 작업 중지 요청
+"@
+})
+
+# 원키 1: 포맷 직후 원키 풀세팅 (복원지점 + 권장 핵심 최적화 + 드라이버 + apps.json 필수 앱)
+$SyncHash.BtnOneKeyFreshSetup.Add_Click({
+    $ans = [System.Windows.MessageBox]::Show(
+        "포맷 직후 원키 풀세팅을 시작하시겠습니까?`n`n[자동 실행 순서]`n1. 시스템 복원 지점 생성`n2. 권장 시스템 · UI · 네트워크 최적화 일괄 적용`n3. 감지된 필수 드라이버 설치 (오프라인 패키지 우선)`n4. apps.json 필수 앱 일괄 자동 설치`n`n※ 진행 중 언제든 하단 [작업 중지] 버튼으로 안전 중단할 수 있습니다.",
+        "포맷 직후 원키 풀세팅 확인", "YesNo", "Question"
+    )
+    if ($ans -ne "Yes") { return }
+
+    Clear-UiLog
+    $appsJsonPath = Join-Path $ScriptDir "apps.json"
+    $appList = @()
+    if (Test-Path -LiteralPath $appsJsonPath) {
+        try {
+            $parsedApps = [System.IO.File]::ReadAllText($appsJsonPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ($parsedApps -is [System.Array]) { $appList = $parsedApps } elseif ($null -ne $parsedApps) { $appList = @($parsedApps) }
+        } catch {}
+    }
+
+    Start-BackgroundTask -Parameters @{ AppList = $appList } -ScriptBlock {
+        Bg-Progress 5 "포맷 직후 원키 풀세팅 시작..."
+        Bg-Log "=== [원키 풀세팅] Windows 11 초기 환경 전체 자동 세팅 시작 ==="
+        try {
+            # [1/3] 복원 지점 + 권장 핵심 최적화
+            Bg-Progress 10 "[1/3] 시스템 복원 지점 생성 및 권장 최적화 적용 중..."
+            try {
+                Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
+                Checkpoint-Computer -Description "Win11_Optimizer_OneKey_FreshSetup" -RestorePointType "MODIFY_SETTINGS" -ErrorAction SilentlyContinue
+                Bg-Log "  [1/3] 시스템 복원 지점 생성 완료"
+            } catch {
+                Bg-Log "  [1/3] 복원 지점 생성 건너뜀 (24시간 제한 또는 서비스 비활성)"
+            }
+            if ($SyncHash.CancelRequested) { throw "사용자에 의해 작업이 중지되었습니다." }
+
+            # 전원: 최고 성능 & 고속 시작 해제
+            try {
+                powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>&1 | Out-Null
+                $ult = (powercfg /list | Select-String "최고의 성능|Ultimate Performance" | Select-Object -First 1)
+                if ($ult -and ($ult.Line -match '([0-9a-fA-F\-]{36})')) { powercfg /setactive $Matches[1] 2>&1 | Out-Null }
+                $pwrReg = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power"
+                if (-not (Test-Path $pwrReg)) { New-Item -Path $pwrReg -Force | Out-Null }
+                Set-ItemProperty -Path $pwrReg -Name "HiberbootEnabled" -Type DWord -Value 0 -ErrorAction SilentlyContinue
+                Bg-Log "  [1/3] 최고 성능 전원 계획 및 고속 시작 해제 완료"
+            } catch {}
+
+            # 탐색기·클래식 우클릭·프라이버시·작업표시줄·드라이버 WU 차단
+            try {
+                $adv = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+                if (-not (Test-Path $adv)) { New-Item -Path $adv -Force | Out-Null }
+                Set-ItemProperty -Path $adv -Name "LaunchTo" -Type DWord -Value 1 -ErrorAction SilentlyContinue
+                Set-ItemProperty -Path $adv -Name "HideFileExt" -Type DWord -Value 0 -ErrorAction SilentlyContinue
+                Set-ItemProperty -Path $adv -Name "Hidden" -Type DWord -Value 1 -ErrorAction SilentlyContinue
+                Set-ItemProperty -Path $adv -Name "TaskbarDa" -Type DWord -Value 0 -ErrorAction SilentlyContinue
+                Set-ItemProperty -Path $adv -Name "ShowCopilotButton" -Type DWord -Value 0 -ErrorAction SilentlyContinue
+                Set-ItemProperty -Path $adv -Name "TaskbarAl" -Type DWord -Value 0 -ErrorAction SilentlyContinue
+
+                $clsid = "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32"
+                if (-not (Test-Path $clsid)) { New-Item -Path $clsid -Force | Out-Null }
+                Set-ItemProperty -Path $clsid -Name "(Default)" -Value "" -ErrorAction SilentlyContinue
+
+                $adReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo"
+                if (-not (Test-Path $adReg)) { New-Item -Path $adReg -Force | Out-Null }
+                Set-ItemProperty -Path $adReg -Name "Enabled" -Type DWord -Value 0 -ErrorAction SilentlyContinue
+
+                $wuReg = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate"
+                if (-not (Test-Path $wuReg)) { New-Item -Path $wuReg -Force | Out-Null }
+                Set-ItemProperty -Path $wuReg -Name "ExcludeWUDriversInQualityUpdate" -Type DWord -Value 1 -ErrorAction SilentlyContinue
+
+                $activeNics = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "Up" }
+                foreach ($nic in $activeNics) {
+                    Set-DnsClientServerAddress -InterfaceIndex $nic.InterfaceIndex -ServerAddresses @("1.1.1.1", "8.8.8.8") -ErrorAction SilentlyContinue
+                }
+                ipconfig /flushdns | Out-Null
+                Bg-Log "  [1/3] 탐색기 · 클래식 메뉴 · 프라이버시 · Cloudflare/Google DNS 적용 완료"
+            } catch {}
+
+            if ($SyncHash.CancelRequested) { throw "사용자에 의해 작업이 중지되었습니다." }
+
+            # [2/3] 필수 런타임 & 드라이버 점검
+            Bg-Progress 40 "[2/3] 필수 런타임(VC++ / DirectX) 설치 중..."
+            if (Get-Command "winget" -ErrorAction SilentlyContinue) {
+                Bg-InstallPkg -pkgId "Microsoft.VCRedist.2015+.x64" -displayName "Visual C++ 2015-2022 Runtime (x64)" | Out-Null
+                if ($SyncHash.CancelRequested) { throw "사용자에 의해 작업이 중지되었습니다." }
+                Bg-InstallPkg -pkgId "Microsoft.VCRedist.2015+.x86" -displayName "Visual C++ 2015-2022 Runtime (x86)" | Out-Null
+            } else {
+                Bg-Log "  [2/3 주의] winget 미설치 상태입니다. 앱/런타임 자동 설치를 건너뜁니다."
+            }
+
+            if ($SyncHash.CancelRequested) { throw "사용자에 의해 작업이 중지되었습니다." }
+
+            # [3/3] apps.json 필수 앱 일괄 설치
+            $apps = @($Params.AppList | Where-Object { $_.DefaultChecked -eq $true })
+            if ($apps.Count -eq 0) { $apps = @($Params.AppList) }
+            if ($apps.Count -gt 0 -and (Get-Command "winget" -ErrorAction SilentlyContinue)) {
+                $idx = 0
+                foreach ($a in $apps) {
+                    if ($SyncHash.CancelRequested) { throw "사용자에 의해 작업이 중지되었습니다." }
+                    $idx++
+                    $pct = 50 + [int](($idx / [Math]::Max(1, $apps.Count)) * 45)
+                    Bg-Progress $pct "[3/3] 필수 앱 설치 중 ($idx/$($apps.Count)): $($a.Name)"
+                    if (-not [string]::IsNullOrWhiteSpace($a.WingetId)) {
+                        Bg-InstallPkg -pkgId $a.WingetId -displayName $a.Name | Out-Null
+                    }
+                }
+            } else {
+                Bg-Log "  [3/3 참고] 설치할 기본 선택 앱이 없거나 winget을 사용할 수 없습니다."
+            }
+
+            Bg-Progress 100 "완료: 포맷 직후 원키 풀세팅 종료!"
+            Bg-Log "=== [원키 풀세팅 완료] 권장 최적화 · 런타임 · 필수 앱 설치가 모두 완료되었습니다. ==="
+            $SyncHash.OneKeyFreshDone = $true
+        } catch {
+            $SyncHash.OneKeyFreshDone = $false
+            Bg-Log "[중단/오류] 포맷 직후 원키 풀세팅 중단: $($_.Exception.Message)"
+            Bg-Progress 0 "작업 중단됨"
+        }
+    } -OnCompleted {
+        Update-OptimizationStatusBadges
+        if ($SyncHash.OneKeyFreshDone) {
+            $SyncHash.OneKeyFreshDone = $false
+            [System.Windows.MessageBox]::Show(
+                "포맷 직후 원키 풀세팅이 완료되었습니다!`n`n• 권장 시스템 · UI · 네트워크 최적화 적용 완료`n• VC++ 런타임 및 필수 앱 일괄 설치 완료`n`n※ 탐색기 및 전원 설정을 완전히 반영하려면 PC를 재부팅해 주세요.",
+                "포맷 직후 원키 풀세팅 완료", "OK", "Information"
+            )
+        }
+    }
+})
+
+# 원키 2: 게이밍 최대 성능
+$SyncHash.BtnOneKeyGaming.Add_Click({
+    $ans = [System.Windows.MessageBox]::Show(
+        "게이밍 최대 성능 프리셋(최고 성능 전원, MPO 해제, HAGS, 마우스 가속 제거, 백그라운드 제한, 네트워크 튜닝)을 지금 바로 적용하시겠습니까?",
+        "게이밍 최대 성능 원키 실행", "YesNo", "Question"
+    )
+    if ($ans -ne "Yes") { return }
+    Invoke-UiButtonClick $BtnPresetGaming
+    Invoke-UiButtonClick $SyncHash.BtnApply
+})
+
+# 원키 3: 일상 PC 쾌적화
+$SyncHash.BtnOneKeyDailyMaint.Add_Click({
+    $ans = [System.Windows.MessageBox]::Show(
+        "일상 PC 쾌적화(정밀 캐시·휴지통 정리 + 드라이브 최적화 + winget 앱 업데이트)를 지금 바로 실행하시겠습니까?",
+        "일상 PC 쾌적화 원키 실행", "YesNo", "Question"
+    )
+    if ($ans -ne "Yes") { return }
+    Invoke-UiButtonClick $BtnMaintPresetSafe
+    Invoke-UiButtonClick $SyncHash.BtnRunMaintenance
+})
+
+# 원키 4: 포맷 전 일괄 백업
+$SyncHash.BtnOneKeyPreFormatBackup.Add_Click({
+    Invoke-UiButtonClick $SyncHash.BtnPreFormatFullBackup
+})
+
+# 원키 5: 포맷 후 일괄 복원
+$SyncHash.BtnOneKeyPostFormatRestore.Add_Click({
+    Invoke-UiButtonClick $SyncHash.BtnPostFormatFullRestore
+})
+
+# 원키 6: 순정 상태 전체 복구
+$SyncHash.BtnOneKeyRestoreDefault.Add_Click({
+    $ans = [System.Windows.MessageBox]::Show(
+        "이 도구로 변경한 모든 최적화·서비스 경량화·방화벽 규칙(Win11Opt_*)을 Windows 11 순정 상태로 복구하시겠습니까?",
+        "순정 상태 원키 복구 확인", "YesNo", "Warning"
+    )
+    if ($ans -ne "Yes") { return }
+    Invoke-UiButtonClick $BtnRevSelectAll
+    Invoke-UiButtonClick $SyncHash.BtnRestore
+})
+
+# 전역 키보드 단축키 (F1: 도움말, F2: 간단/어드밴스드 모드 전환, Esc: 작업 중지)
+$window.Add_PreviewKeyDown({
+    param($sender, $e)
+    if ($e.Key -eq [System.Windows.Input.Key]::F1) {
+        $e.Handled = $true
+        if ($script:CurrentUiMode -eq "Simple") {
+            Invoke-UiButtonClick $BtnHelpSimple
+        } else {
+            switch ($MainTabControl.SelectedIndex) {
+                0 { Invoke-UiButtonClick $BtnHelpTab1 }
+                1 { Invoke-UiButtonClick $BtnHelpTab2 }
+                2 { Invoke-UiButtonClick $BtnHelpTab3 }
+                3 { Invoke-UiButtonClick $BtnHelpTab4 }
+                4 { Invoke-UiButtonClick $BtnHelpTab5 }
+            }
+        }
+    } elseif ($e.Key -eq [System.Windows.Input.Key]::F2) {
+        $e.Handled = $true
+        Invoke-UiButtonClick $SyncHash.BtnUiModeToggle
+    } elseif ($e.Key -eq [System.Windows.Input.Key]::Escape -and $SyncHash.IsRunning) {
+        $e.Handled = $true
+        Invoke-UiButtonClick $SyncHash.BtnCancelTask
+    }
+})
+
+# ==============================================================================
+# GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
+# ==============================================================================
+$script:AppVersion = "7.1.0.0"
+$script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
+
+function ConvertTo-ComparableVersion([string]$VerText) {
+    if ([string]::IsNullOrWhiteSpace($VerText)) { return [Version]"0.0.0.0" }
+    $clean = $VerText.Trim().TrimStart('v', 'V')
+    $parts = @($clean -split '\.' | ForEach-Object { if ($_ -match '^\d+$') { [int]$_ } else { 0 } })
+    while ($parts.Count -lt 4) { $parts += 0 }
+    return (New-Object System.Version($parts[0], $parts[1], $parts[2], $parts[3]))
+}
+
+function Invoke-SelfUpgradeFromRelease {
+    param(
+        [string]$LatestTag,
+        [string]$DownloadUrl,
+        [string]$Sha256Url
+    )
+    Clear-UiLog
+    Start-BackgroundTask -Parameters @{
+        LatestTag   = $LatestTag
+        DownloadUrl = $DownloadUrl
+        Sha256Url   = $Sha256Url
+        ScriptDir   = $ScriptDir
+    } -ScriptBlock {
+        Bg-Progress 15 "최신 버전($($Params.LatestTag)) 다운로드 중..."
+        Bg-Log "=== [자동 업데이트] $($Params.LatestTag) 다운로드 및 무결성 검증 시작 ==="
+        $tmpExe = Join-Path $env:TEMP ("Win11_Optimizer_Pro_update_" + (Get-Date).ToString("yyyyMMddHHmmss") + ".exe")
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri $Params.DownloadUrl -OutFile $tmpExe -UseBasicParsing -TimeoutSec 60 -Headers @{ "User-Agent" = "Win11_Optimizer_Pro" }
+            if (-not (Test-Path -LiteralPath $tmpExe) -or (Get-Item -LiteralPath $tmpExe).Length -lt 50KB) {
+                throw "다운로드된 실행 파일이 비정상적이거나 너무 작습니다."
+            }
+            Bg-Progress 65 "SHA256 무결성 해시 검증 중..."
+            $actualHash = (Get-FileHash -LiteralPath $tmpExe -Algorithm SHA256).Hash.ToUpperInvariant()
+            Bg-Log "  -> 다운로드 완료 SHA256: $actualHash"
+
+            if (-not [string]::IsNullOrWhiteSpace($Params.Sha256Url)) {
+                try {
+                    $sumResp = Invoke-WebRequest -Uri $Params.Sha256Url -UseBasicParsing -TimeoutSec 15 -Headers @{ "User-Agent" = "Win11_Optimizer_Pro" }
+                    $sumText = [string]$sumResp.Content
+                    $mHash = [regex]::Match($sumText, '([A-Fa-f0-9]{64})\s+\*?Win11_Optimizer_Pro\.exe')
+                    if ($mHash.Success) {
+                        $expectedHash = $mHash.Groups[1].Value.ToUpperInvariant()
+                        if ($actualHash -ne $expectedHash) {
+                            Remove-Item -LiteralPath $tmpExe -Force -ErrorAction SilentlyContinue
+                            throw "SHA256 해시 불일치! 파일이 손상되었거나 변조되었을 수 있어 업데이트를 중단합니다."
+                        }
+                        Bg-Log "  [검증 성공] 공식 SHA256 해시와 100% 일치합니다."
+                    }
+                } catch {
+                    if ($_.Exception.Message -match "해시 불일치") { throw }
+                    Bg-Log "  [주의] SHA256SUMS.txt 확인 건너뜀: $($_.Exception.Message)"
+                }
+            }
+
+            Bg-Progress 90 "업그레이드 적용 준비 중..."
+            $SyncHash.UpdateReadyFile = $tmpExe
+            $SyncHash.UpdateReadyTag  = $Params.LatestTag
+            Bg-Progress 100 "완료: 업데이트 적용 준비됨"
+        } catch {
+            $SyncHash.UpdateReadyFile = $null
+            if (Test-Path -LiteralPath $tmpExe) { Remove-Item -LiteralPath $tmpExe -Force -ErrorAction SilentlyContinue }
+            Bg-Log "[오류] 자동 업데이트 실패: $($_.Exception.Message)"
+            Bg-Progress 0 "업데이트 실패"
+        }
+    } -OnCompleted {
+        $newExe = $SyncHash.UpdateReadyFile
+        $newTag = $SyncHash.UpdateReadyTag
+        $SyncHash.UpdateReadyFile = $null
+        $SyncHash.UpdateReadyTag  = $null
+        if ([string]::IsNullOrWhiteSpace($newExe) -or (-not (Test-Path -LiteralPath $newExe))) { return }
+
+        $curProcPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        $isCompiledExe = ($curProcPath -match 'Win11_Optimizer_Pro\.exe$')
+
+        if ($isCompiledExe) {
+            $curPid = $PID
+            $cmdPath = Join-Path $env:TEMP ("win11opt_apply_" + $curPid + ".cmd")
+            $cmdLines = @(
+                "@echo off",
+                "chcp 65001 >nul",
+                ":waitloop",
+                "tasklist /FI `"PID eq $curPid`" 2>nul | find `"$curPid`" >nul",
+                "if not errorlevel 1 (",
+                "    timeout /t 1 /nobreak >nul",
+                "    goto waitloop",
+                ")",
+                "copy /y `"$curProcPath`" `"$curProcPath.bak`" >nul 2>&1",
+                "move /y `"$newExe`" `"$curProcPath`" >nul 2>&1",
+                "if errorlevel 1 (",
+                "    copy /y `"$curProcPath.bak`" `"$curProcPath`" >nul 2>&1",
+                ") else (",
+                "    del /f /q `"$curProcPath.bak`" >nul 2>&1",
+                ")",
+                "start `"`" `"$curProcPath`"",
+                "del /f /q `"%~f0`" >nul 2>&1"
+            )
+            [System.IO.File]::WriteAllLines($cmdPath, $cmdLines, (New-Object System.Text.UTF8Encoding($false)))
+            Write-UiLog "[자동 업데이트] $newTag 적용을 위해 현재 창을 종료하고 새 버전으로 자동 재실행합니다..."
+            Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$cmdPath`"" -WindowStyle Hidden
+            $window.Close()
+        } else {
+            $destExe = Join-Path $ScriptDir "Win11_Optimizer_Pro.exe"
+            try {
+                Copy-Item -LiteralPath $newExe -Destination $destExe -Force -ErrorAction Stop
+                Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue
+                Write-UiLog "[자동 업데이트] 최신 실행 파일 저장 완료: $destExe"
+                [System.Windows.MessageBox]::Show("최신 버전($newTag) 실행 파일이 저장되었습니다.`n경로: $destExe", "업데이트 다운로드 완료", "OK", "Information")
+            } catch {
+                [System.Windows.MessageBox]::Show("새 버전 저장 실패: $($_.Exception.Message)", "오류", "OK", "Error")
+            }
+        }
+    }
+}
+
+$SyncHash.BtnCheckUpdate.Add_Click({
+    Clear-UiLog
+    Start-BackgroundTask -Parameters @{ CurrentVer = $script:AppVersion; Repo = $script:GitHubRepo } -ScriptBlock {
+        Bg-Progress 30 "GitHub Releases에서 최신 버전 확인 중..."
+        Bg-Log "=== [업데이트 확인] https://github.com/$($Params.Repo)/releases 조회 ==="
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $apiUrl = "https://api.github.com/repos/$($Params.Repo)/releases/latest"
+            $rel = Invoke-RestMethod -Uri $apiUrl -UseBasicParsing -TimeoutSec 8 -Headers @{ "User-Agent" = "Win11_Optimizer_Pro" }
+            $tag = [string]$rel.tag_name
+            $notes = if ($rel.body) { [string]$rel.body } else { "(릴리스 노트 없음)" }
+            $exeAsset = @($rel.assets | Where-Object { $_.name -eq "Win11_Optimizer_Pro.exe" }) | Select-Object -First 1
+            $shaAsset = @($rel.assets | Where-Object { $_.name -eq "SHA256SUMS.txt" }) | Select-Object -First 1
+
+            $SyncHash.UpdateCheckResult = @{
+                Success     = $true
+                Tag         = $tag
+                Notes       = $notes
+                DownloadUrl = if ($exeAsset) { [string]$exeAsset.browser_download_url } else { "" }
+                Sha256Url   = if ($shaAsset) { [string]$shaAsset.browser_download_url } else { "" }
+                HtmlUrl     = [string]$rel.html_url
+            }
+            Bg-Log "  -> 현재 버전: v$($Params.CurrentVer) / 최신 릴리스: $tag"
+            Bg-Progress 100 "완료: 최신 버전 확인 종료 ($tag)"
+        } catch {
+            $SyncHash.UpdateCheckResult = @{ Success = $false; Error = $_.Exception.Message }
+            Bg-Log "[주의] 업데이트 서버 조회 실패: $($_.Exception.Message)"
+            Bg-Progress 0 "업데이트 확인 실패"
+        }
+    } -OnCompleted {
+        $res = $SyncHash.UpdateCheckResult
+        $SyncHash.UpdateCheckResult = $null
+        if ($null -eq $res) { return }
+        if (-not $res.Success) {
+            [System.Windows.MessageBox]::Show("최신 버전 확인에 실패했습니다.`n인터넷 연결 또는 방화벽 상태를 확인해 주세요.`n`n상세: $($res.Error)", "업데이트 확인 실패", "OK", "Warning")
+            return
+        }
+        $curV = ConvertTo-ComparableVersion $script:AppVersion
+        $latV = ConvertTo-ComparableVersion $res.Tag
+        if ($latV -gt $curV) {
+            $shortNotes = if ($res.Notes.Length -gt 400) { $res.Notes.Substring(0, 400) + "..." } else { $res.Notes }
+            if (-not [string]::IsNullOrWhiteSpace($res.DownloadUrl)) {
+                $ans = [System.Windows.MessageBox]::Show(
+                    "새로운 버전($($res.Tag))이 출시되었습니다! (현재: v$($script:AppVersion))`n`n[변경 사항]`n$shortNotes`n`n지금 자동으로 다운로드하고 업그레이드하시겠습니까?",
+                    "새 버전 업데이트 발견", "YesNo", "Information"
+                )
+                if ($ans -eq "Yes") {
+                    Invoke-SelfUpgradeFromRelease -LatestTag $res.Tag -DownloadUrl $res.DownloadUrl -Sha256Url $res.Sha256Url
+                }
+            } else {
+                $ans = [System.Windows.MessageBox]::Show("새 버전($($res.Tag))이 있습니다. GitHub 릴리스 페이지를 여시겠습니까?", "새 버전 발견", "YesNo", "Information")
+                if ($ans -eq "Yes" -and $res.HtmlUrl) { try { Start-Process $res.HtmlUrl } catch {} }
+            }
+        } else {
+            [System.Windows.MessageBox]::Show("현재 최신 버전(v$($script:AppVersion))을 사용 중입니다!", "최신 버전", "OK", "Information")
+        }
+    }
+})
+
+# 앱 시작 시 백그라운드 조용한 업데이트 확인 (오프라인/타임아웃 시 무시, 새 버전 있을 때만 안내)
+$window.Add_ContentRendered({
+    try {
+        $rsUpd = [runspacefactory]::CreateRunspace()
+        $rsUpd.ApartmentState = "STA"
+        $rsUpd.ThreadOptions  = "ReuseThread"
+        $rsUpd.Open()
+        $rsUpd.SessionStateProxy.SetVariable("SyncHash", $SyncHash)
+        $rsUpd.SessionStateProxy.SetVariable("CurVer", $script:AppVersion)
+        $rsUpd.SessionStateProxy.SetVariable("Repo", $script:GitHubRepo)
+        $psUpd = [powershell]::Create()
+        $psUpd.Runspace = $rsUpd
+        [void]$psUpd.AddScript({
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing -TimeoutSec 5 -Headers @{ "User-Agent" = "Win11_Optimizer_Pro" }
+                $tag = [string]$rel.tag_name
+                $exeAsset = @($rel.assets | Where-Object { $_.name -eq "Win11_Optimizer_Pro.exe" }) | Select-Object -First 1
+                $shaAsset = @($rel.assets | Where-Object { $_.name -eq "SHA256SUMS.txt" }) | Select-Object -First 1
+                if ($tag -and $exeAsset) {
+                    $SyncHash.SilentUpdatePayload = @{
+                        Tag         = $tag
+                        Notes       = if ($rel.body) { [string]$rel.body } else { "" }
+                        DownloadUrl = [string]$exeAsset.browser_download_url
+                        Sha256Url   = if ($shaAsset) { [string]$shaAsset.browser_download_url } else { "" }
+                    }
+                }
+            } catch {}
+        })
+        $arUpd = $psUpd.BeginInvoke()
+        $tmUpd = New-Object System.Windows.Threading.DispatcherTimer
+        $tmUpd.Interval = [TimeSpan]::FromMilliseconds(500)
+        $tmUpd.Tag = @{ Timer = $tmUpd; Ps = $psUpd; Rs = $rsUpd; Async = $arUpd }
+        $tmUpd.Add_Tick({
+            param($s, $e)
+            $c = $s.Tag
+            if ($c.Async.IsCompleted) {
+                $c.Timer.Stop()
+                try { $c.Ps.EndInvoke($c.Async) | Out-Null } catch {}
+                try { $c.Ps.Dispose() } catch {}
+                try { $c.Rs.Close(); $c.Rs.Dispose() } catch {}
+                $p = $SyncHash.SilentUpdatePayload
+                $SyncHash.SilentUpdatePayload = $null
+                if ($null -ne $p) {
+                    $curV = ConvertTo-ComparableVersion $script:AppVersion
+                    $latV = ConvertTo-ComparableVersion $p.Tag
+                    if ($latV -gt $curV) {
+                        Write-UiLog "[업데이트 알림] 새 버전 $($p.Tag) 출시됨! 상단 [업데이트] 버튼으로 업그레이드할 수 있습니다."
+                        $ans = [System.Windows.MessageBox]::Show(
+                            "Win11_Optimizer_Pro 새 버전($($p.Tag))이 있습니다! (현재: v$($script:AppVersion))`n`n지금 자동으로 업그레이드하시겠습니까?",
+                            "업데이트 알림", "YesNo", "Information"
+                        )
+                        if ($ans -eq "Yes") {
+                            Invoke-SelfUpgradeFromRelease -LatestTag $p.Tag -DownloadUrl $p.DownloadUrl -Sha256Url $p.Sha256Url
+                        }
+                    }
+                }
+            }
+        })
+        $tmUpd.Start()
+    } catch {}
+})
+
+$BtnOpenLogFolder.Add_Click({
+    try {
+        Start-Process "explorer.exe" -ArgumentList "`"$ScriptDir`"" -ErrorAction Stop
+    } catch {
+        Write-UiLog "[오류] 로그 폴더 열기 실패: $($_.Exception.Message)"
+    }
+})
+
+$BtnRebootPC.Add_Click({
+    $ans = [System.Windows.MessageBox]::Show("지금 PC를 재부팅하시겠습니까?`n(저장하지 않은 작업은 모두 닫힙니다.)", "PC 재부팅 확인", "YesNo", "Question")
+    if ($ans -eq "Yes") {
+        Write-UiLog "[전원] 사용자 요청으로 시스템을 재부팅합니다..."
+        try { Restart-Computer -Force -ErrorAction Stop } catch { Write-UiLog "[오류] 재부팅 실패: $($_.Exception.Message)" }
+    }
+})
+
+$BtnShutdownPC.Add_Click({
+    $ans = [System.Windows.MessageBox]::Show("지금 PC를 완전히 종료하시겠습니까?`n(저장하지 않은 작업은 모두 닫힙니다.)", "PC 종료 확인", "YesNo", "Warning")
+    if ($ans -eq "Yes") {
+        Write-UiLog "[전원] 사용자 요청으로 시스템을 종료합니다..."
+        try { Stop-Computer -Force -ErrorAction Stop } catch { Write-UiLog "[오류] 시스템 종료 실패: $($_.Exception.Message)" }
+    }
+})

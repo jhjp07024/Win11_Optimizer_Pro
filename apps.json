@@ -1,0 +1,74 @@
+﻿[
+    {
+        "Id":  "Google.Chrome",
+        "Name":  "Google Chrome (구글 크롬 브라우저)",
+        "Checked":  true,
+        "CheckPath":  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+    },
+    {
+        "Id":  "Naver.Whale",
+        "Name":  "Naver Whale (네이버 웨일 브라우저)",
+        "Checked":  false,
+        "CheckPath":  "C:\\Program Files\\Naver\\Naver Whale\\Application\\whale.exe"
+    },
+    {
+        "Id":  "Bandisoft.Bandizip",
+        "Name":  "Bandizip (반디집 - 공식 무인 설치)",
+        "Checked":  true,
+        "CheckPath":  "C:\\Program Files\\Bandizip\\Bandizip.exe"
+    },
+    {
+        "Id":  "7zip.7zip",
+        "Name":  "7-Zip (오픈소스 압축 유틸리티)",
+        "Checked":  true,
+        "CheckPath":  "C:\\Program Files\\7-Zip\\7zFM.exe"
+    },
+    {
+        "Id":  "Daum.PotPlayer",
+        "Name":  "PotPlayer (카카오 팟플레이어)",
+        "Checked":  true,
+        "CheckPath":  "C:\\Program Files\\DAUM\\PotPlayer\\PotPlayerMini64.exe"
+    },
+    {
+        "Id":  "VideoLAN.VLC",
+        "Name":  "VLC Media Player (멀티미디어)",
+        "Checked":  false,
+        "CheckPath":  "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe"
+    },
+    {
+        "Id":  "Adobe.Acrobat.Reader.64-bit",
+        "Name":  "Adobe Acrobat Reader (64비트 PDF)",
+        "Checked":  false,
+        "CheckPath":  "C:\\Program Files\\Adobe\\Acrobat DC\\Acrobat\\Acrobat.exe"
+    },
+    {
+        "Id":  "voidtools.Everything",
+        "Name":  "Everything (초고속 로컬 파일 검색)",
+        "Checked":  true,
+        "CheckPath":  "C:\\Program Files\\Everything\\Everything.exe"
+    },
+    {
+        "Id":  "Microsoft.DirectX",
+        "Name":  "DirectX End-User Runtime (게임 필수)",
+        "Checked":  true,
+        "CheckPath":  ""
+    },
+    {
+        "Id":  "Microsoft.DotNet.DesktopRuntime.8",
+        "Name":  ".NET 8 Desktop Runtime (앱 런타임)",
+        "Checked":  true,
+        "CheckPath":  ""
+    },
+    {
+        "Id":  "Notepad++.Notepad++",
+        "Name":  "Notepad++ (텍스트/코드 에디터)",
+        "Checked":  false,
+        "CheckPath":  "C:\\Program Files\\Notepad++\\notepad++.exe"
+    },
+    {
+        "Id":  "Kakao.KakaoTalk",
+        "Name":  "KakaoTalk (PC 카카오톡)",
+        "Checked":  false,
+        "CheckPath":  "C:\\Program Files (x86)\\Kakao\\KakaoTalk\\KakaoTalk.exe"
+    }
+]

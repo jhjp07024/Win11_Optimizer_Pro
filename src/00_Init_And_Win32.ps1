@@ -1,0 +1,287 @@
+﻿# ==============================================================================
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.1 Pro)
+# - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
+# - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
+# - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
+# - 실시간 리소스 모니터링 · 적용 상태 자동 감지 · 포맷 백업/마이그레이션 · 고급 유틸리티 통합
+# ==============================================================================
+
+# 0. 관리자 권한 자동 승격
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    if (-not [string]::IsNullOrWhiteSpace($PSCommandPath)) {
+        try {
+            Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`"" -Verb RunAs -ErrorAction Stop
+        } catch {
+            # UAC 취소 또는 승격 실패 시 안전 종료
+        }
+    }
+    exit
+}
+
+$ProgressPreference = 'SilentlyContinue'
+
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+
+# 실행 기준 경로 및 설정/로그 파일 경로 설정 (.ps1 직접 실행과 ps2exe 컴파일 .exe 모두 호환)
+if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+    $ScriptDir = $PSScriptRoot.TrimEnd('\')
+} else {
+    $ScriptDir = [System.AppDomain]::CurrentDomain.BaseDirectory.TrimEnd('\')
+}
+if ([string]::IsNullOrWhiteSpace($ScriptDir)) {
+    $ScriptDir = [Environment]::GetFolderPath("Desktop")
+}
+$LogFilePath    = Join-Path $ScriptDir ("Win11_Optimizer_" + (Get-Date).ToString("yyyyMMdd_HHmmss") + ".log")
+$ConfigFilePath = Join-Path $ScriptDir "optimizer_config.json"
+$AppsJsonPath   = Join-Path $ScriptDir "apps.json"
+
+# 1. Win32 API 정의 (다중 모니터 주 모니터 판별 및 주사율 일괄 변경)
+$win32Code = @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public class DisplayHelper {
+    [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+    public static extern bool EnumDisplayDevices(string lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+    public static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
+
+    [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+    public static extern int ChangeDisplaySettingsEx(string lpszDeviceName, ref DEVMODE lpDevMode, IntPtr hwnd, uint dwflags, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+    public static extern int ChangeDisplaySettingsEx(string lpszDeviceName, IntPtr lpDevMode, IntPtr hwnd, uint dwflags, IntPtr lParam);
+
+    public const int ENUM_CURRENT_SETTINGS = -1;
+    public const uint CDS_UPDATEREGISTRY = 0x00000001;
+    public const uint CDS_GLOBAL = 0x00000008;
+    public const uint CDS_NORESET = 0x10000000;
+    public const int DISP_CHANGE_SUCCESSFUL = 0;
+    public const int DISPLAY_DEVICE_ATTACHED_TO_DESKTOP = 0x00000001;
+    public const int DISPLAY_DEVICE_PRIMARY_DEVICE = 0x00000004;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+    public struct DISPLAY_DEVICE {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceString;
+        public int StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceKey;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+    public struct DEVMODE {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmDeviceName;
+        public short dmSpecVersion;
+        public short dmDriverVersion;
+        public short dmSize;
+        public short dmDriverExtra;
+        public int dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public int dmDisplayOrientation;
+        public int dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmFormName;
+        public short dmLogPixels;
+        public int dmBitsPerPel;
+        public int dmPelsWidth;
+        public int dmPelsHeight;
+        public int dmDisplayFlags;
+        public int dmDisplayFrequency;
+        public int dmICMMethod;
+        public int dmICMIntent;
+        public int dmMediaType;
+        public int dmDitherType;
+        public int dmReserved1;
+        public int dmReserved2;
+        public int dmPanningWidth;
+        public int dmPanningHeight;
+    }
+
+    public static string[] SetAllMonitorsMaxRefreshRate() {
+        List<string> logs = new List<string>();
+        bool anyChanged = false;
+
+        DISPLAY_DEVICE d = new DISPLAY_DEVICE();
+        d.cb = Marshal.SizeOf(d);
+
+        for (uint devNum = 0; EnumDisplayDevices(null, devNum, ref d, 0); devNum++) {
+            if ((d.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0) {
+                string shortName = d.DeviceName.Replace("\\\\.\\", "");
+                bool isPrimary = (d.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0;
+                string roleTag = isPrimary ? " [주 모니터]" : " [보조 모니터]";
+
+                DEVMODE current = new DEVMODE();
+                current.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+
+                if (!EnumDisplaySettings(d.DeviceName, ENUM_CURRENT_SETTINGS, ref current)) {
+                    logs.Add(string.Format("{0}{1}: 현재 디스플레이 정보를 읽을 수 없습니다.", shortName, roleTag));
+                    d.cb = Marshal.SizeOf(d);
+                    continue;
+                }
+
+                int oldHz = current.dmDisplayFrequency;
+                int maxHz = oldHz;
+
+                DEVMODE mode = new DEVMODE();
+                mode.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+                int i = 0;
+                while (EnumDisplaySettings(d.DeviceName, i, ref mode)) {
+                    if (mode.dmPelsWidth == current.dmPelsWidth &&
+                        mode.dmPelsHeight == current.dmPelsHeight &&
+                        mode.dmBitsPerPel == current.dmBitsPerPel) {
+                        if (mode.dmDisplayFrequency > maxHz) {
+                            maxHz = mode.dmDisplayFrequency;
+                        }
+                    }
+                    i++;
+                }
+
+                if (maxHz == oldHz) {
+                    logs.Add(string.Format("{0}{1} ({2}x{3}): 이미 최대 주사율({4}Hz) 상태입니다.", shortName, roleTag, current.dmPelsWidth, current.dmPelsHeight, maxHz));
+                } else {
+                    current.dmDisplayFrequency = maxHz;
+                    current.dmFields = 0x00400000;
+
+                    int res = ChangeDisplaySettingsEx(d.DeviceName, ref current, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_GLOBAL | CDS_NORESET, IntPtr.Zero);
+                    if (res == DISP_CHANGE_SUCCESSFUL) {
+                        anyChanged = true;
+                        logs.Add(string.Format("{0}{1} ({2}x{3}): 주사율 변경 완료 ({4}Hz -> {5}Hz)", shortName, roleTag, current.dmPelsWidth, current.dmPelsHeight, oldHz, maxHz));
+                    } else {
+                        logs.Add(string.Format("{0}{1}: 주사율 변경 실패 (오류 코드: {2})", shortName, roleTag, res));
+                    }
+                }
+            }
+            d.cb = Marshal.SizeOf(d);
+        }
+
+        if (anyChanged) {
+            ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
+        }
+
+        if (logs.Count == 0) {
+            logs.Add("활성화된 모니터를 찾을 수 없습니다.");
+        }
+
+        return logs.ToArray();
+    }
+}
+
+public class SystemToolsHelper {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    public class MEMORYSTATUSEX {
+        public uint dwLength;
+        public uint dwMemoryLoad;
+        public ulong ullTotalPhys;
+        public ulong ullAvailPhys;
+        public ulong ullTotalPageFile;
+        public ulong ullAvailPageFile;
+        public ulong ullTotalVirtual;
+        public ulong ullAvailVirtual;
+        public ulong ullAvailExtendedVirtual;
+        public MEMORYSTATUSEX() {
+            this.dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FILETIME {
+        public uint dwLowDateTime;
+        public uint dwHighDateTime;
+    }
+
+    [return: MarshalAs(UnmanagedType.Bool)]
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    public static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
+
+    [return: MarshalAs(UnmanagedType.Bool)]
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetSystemTimes(out FILETIME lpIdleTime, out FILETIME lpKernelTime, out FILETIME lpUserTime);
+
+    [return: MarshalAs(UnmanagedType.Bool)]
+    [DllImport("psapi.dll", SetLastError = true)]
+    public static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+    private static ulong _prevIdle = 0;
+    private static ulong _prevKernel = 0;
+    private static ulong _prevUser = 0;
+    private static bool _hasPrev = false;
+
+    private static ulong ToUInt64(FILETIME ft) {
+        return (((ulong)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+    }
+
+    public static int GetCpuUsagePercent() {
+        FILETIME idle, kernel, user;
+        if (!GetSystemTimes(out idle, out kernel, out user)) return -1;
+        ulong curIdle = ToUInt64(idle);
+        ulong curKernel = ToUInt64(kernel);
+        ulong curUser = ToUInt64(user);
+
+        if (!_hasPrev) {
+            _prevIdle = curIdle; _prevKernel = curKernel; _prevUser = curUser;
+            _hasPrev = true;
+            return 0;
+        }
+
+        ulong diffIdle = curIdle - _prevIdle;
+        ulong diffKernel = curKernel - _prevKernel;
+        ulong diffUser = curUser - _prevUser;
+        _prevIdle = curIdle; _prevKernel = curKernel; _prevUser = curUser;
+
+        ulong total = diffKernel + diffUser;
+        if (total == 0) return 0;
+        double busy = (double)(total - diffIdle) * 100.0 / (double)total;
+        if (busy < 0) busy = 0;
+        if (busy > 100) busy = 100;
+        return (int)Math.Round(busy);
+    }
+
+    public static double[] GetMemorySnapshotGB() {
+        MEMORYSTATUSEX mem = new MEMORYSTATUSEX();
+        if (!GlobalMemoryStatusEx(mem)) return new double[] { 0, 0, 0, 0 };
+        double totalGb = mem.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
+        double availGb = mem.ullAvailPhys / (1024.0 * 1024.0 * 1024.0);
+        double usedGb  = totalGb - availGb;
+        return new double[] { totalGb, usedGb, availGb, (double)mem.dwMemoryLoad };
+    }
+
+    public static int TrimAllWorkingSets() {
+        int count = 0;
+        System.Diagnostics.Process[] procs = System.Diagnostics.Process.GetProcesses();
+        foreach (System.Diagnostics.Process p in procs) {
+            try {
+                if (p.Id > 4 && EmptyWorkingSet(p.Handle)) {
+                    count++;
+                }
+            } catch {
+            } finally {
+                try { p.Dispose(); } catch {}
+            }
+        }
+        return count;
+    }
+}
+"@
+
+if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
+    Add-Type -TypeDefinition $win32Code -Language CSharp
+}

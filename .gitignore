@@ -1,0 +1,11 @@
+# Win11_Optimizer_Pro Git Ignore
+backup/
+offline_packages/*.exe
+offline_packages/*.zip
+offline_packages/*.msi
+*.log
+optimizer_config.json
+Win11_Optimizer_Pro.exe
+Win11_Optimizer_Pro.exe.bak
+SHA256SUMS.txt
+.agents/
