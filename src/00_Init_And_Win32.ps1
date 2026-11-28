@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.6 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.7 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -278,6 +278,55 @@ public class SystemToolsHelper {
             }
         }
         return count;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct APPBARDATA {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uCallbackMessage;
+        public uint uEdge;
+        public RECT rc;
+        public IntPtr lParam;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("shell32.dll", SetLastError = true)]
+    public static extern IntPtr SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+    public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+    public static bool GetTaskbarAutoHide() {
+        try {
+            APPBARDATA abd = new APPBARDATA();
+            abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+            abd.hWnd = FindWindow("Shell_TrayWnd", null);
+            IntPtr state = SHAppBarMessage(0x00000004, ref abd); // ABM_GETSTATE
+            return ((state.ToInt64() & 0x01) != 0); // ABS_AUTOHIDE
+        } catch {
+            return false;
+        }
+    }
+
+    public static bool SetTaskbarAutoHide(bool enable) {
+        try {
+            APPBARDATA abd = new APPBARDATA();
+            abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+            abd.hWnd = FindWindow("Shell_TrayWnd", null);
+            abd.lParam = (IntPtr)(enable ? 0x01 : 0x02); // ABS_AUTOHIDE : ABS_ALWAYSONTOP
+            SHAppBarMessage(0x0000000A, ref abd); // ABM_SETSTATE
+            return GetTaskbarAutoHide();
+        } catch {
+            return false;
+        }
     }
 }
 "@
