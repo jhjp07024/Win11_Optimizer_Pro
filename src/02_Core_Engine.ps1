@@ -1081,7 +1081,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.7.0.0"
+        $data["AppVersion"]     = "7.7.1.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -1755,7 +1755,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.7 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.7.1 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -2190,7 +2190,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.7.0.0"
+$script:AppVersion = "7.7.1.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -2510,6 +2510,14 @@ function Toggle-SystemHudOverlay {
                 </StackPanel>
             </Grid>
 
+            <!-- 현재 날짜 및 시간 (초 단위) -->
+            <Border Background="#801E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock x:Name="TxtHudDate" Text="0000-00-00 (-)" Foreground="#CBD5E1" FontSize="13.5" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,1"/>
+                    <TextBlock x:Name="TxtHudTime" Text="00:00:00" Foreground="#F8FAFC" FontSize="26" FontWeight="Bold" FontFamily="Consolas, Malgun Gothic" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+
             <!-- CPU -->
             <Grid Margin="0,0,0,2">
                 <TextBlock Text="CPU 사용률" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold"/>
@@ -2597,6 +2605,9 @@ function Toggle-SystemHudOverlay {
 
     $ctx = @{
         Win        = $hudWin
+        TxtDate    = $hudWin.FindName("TxtHudDate")
+        TxtTime    = $hudWin.FindName("TxtHudTime")
+        TickCount  = 0
         TxtCpu     = $hudWin.FindName("TxtHudCpu")
         PrgCpu     = $hudWin.FindName("PrgHudCpu")
         TxtRam     = $hudWin.FindName("TxtHudRam")
@@ -2762,14 +2773,23 @@ function Toggle-SystemHudOverlay {
     })
 
     $hudTimer = New-Object System.Windows.Threading.DispatcherTimer
-    $hudTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
+    $hudTimer.Interval = [TimeSpan]::FromMilliseconds(500)
     $hudTimer.Tag = $ctx
     $ctx.Timer = $hudTimer
 
     $updateHudFn = {
-        param($c)
+        param($c, [bool]$ForceFull = $false)
         if ($null -eq $c -or $null -eq $c.Win) { return }
         try {
+            $now = [DateTime]::Now
+            $dowNames = @("일","월","화","수","목","금","토")
+            if ($null -ne $c.TxtDate) { $c.TxtDate.Text = ("{0:yyyy-MM-dd} ({1})" -f $now, $dowNames[[int]$now.DayOfWeek]) }
+            if ($null -ne $c.TxtTime) { $c.TxtTime.Text = $now.ToString("HH:mm:ss") }
+            if (-not $ForceFull) {
+                $c.TickCount = ($c.TickCount + 1) % 3
+                if ($c.TickCount -ne 0) { return }
+            }
+
             $cpuPct = [int][Math]::Round([SystemToolsHelper]::GetCpuUsagePercent())
             $mem    = [SystemToolsHelper]::GetMemorySnapshotGB()
             $totGb  = "{0:N1}" -f $mem[0]
@@ -2877,7 +2897,7 @@ function Toggle-SystemHudOverlay {
     $hudTimer.Add_Tick({
         param($s, $e)
         $c = $s.Tag
-        if ($null -ne $c -and $null -ne $c.UpdateFn) { & $c.UpdateFn $c }
+        if ($null -ne $c -and $null -ne $c.UpdateFn) { & $c.UpdateFn $c $false }
     })
 
     $ctx.BtnClose.Add_Click({
@@ -2908,7 +2928,7 @@ function Toggle-SystemHudOverlay {
 
     $SyncHash.HudWindow = $hudWin
     $SyncHash.HudTimer  = $hudTimer
-    & $updateHudFn $ctx
+    & $updateHudFn $ctx $true
     $hudTimer.Start()
     if ($ModalMode) {
         $hudWin.ShowDialog() | Out-Null
