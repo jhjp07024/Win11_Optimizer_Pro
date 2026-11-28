@@ -139,7 +139,7 @@ Invoke-ps2exe -inputFile $BundlePath -outputFile $ExePath -iconFile $IconPath `
 
 $exeInfo = Get-Item $ExePath
 $sha256 = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToUpperInvariant()
-$shaPath = Join-Path $Root "SHA256SUMS.txt"
+$shaPath = Join-Path $PSScriptRoot "SHA256SUMS.txt"
 [System.IO.File]::WriteAllText($shaPath, "$sha256  Win11_Optimizer_Pro.exe`r`n", (New-Object System.Text.UTF8Encoding($false)))
 Write-Host ("  -> 빌드 완료: {0} ({1:N1} KB, v{2})" -f $exeInfo.Name, ($exeInfo.Length / 1KB), $exeInfo.VersionInfo.FileVersion) -ForegroundColor Green
 Write-Host ("  -> SHA256SUMS.txt 생성 완료: {0}" -f $sha256) -ForegroundColor Green
