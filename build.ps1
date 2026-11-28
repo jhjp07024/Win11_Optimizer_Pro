@@ -7,10 +7,10 @@
 .EXAMPLE
     .\build.ps1                 # 번들링 + 검증 + Win11_Optimizer_Pro.exe 빌드
     .\build.ps1 -SkipExe        # 번들링 + 검증만 수행 (ps2exe 생략)
-    .\build.ps1 -Version 7.3.0.0
+    .\build.ps1 -Version 7.4.0.0
 #>
 param(
-    [string]$Version = "7.3.0.0",
+    [string]$Version = "7.4.0.0",
     [switch]$SkipExe,
     [switch]$PublishRelease,
     [string]$ReleaseNotes = ""

@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.3 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.4 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -293,7 +293,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v7.3.0.0)"
+        Title="Windows 초기 환경 최적화 (v7.4.0.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -875,7 +875,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.3.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.4.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -898,6 +898,9 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                                 ToolTip="저장된 optimizer_config.json 설정을 불러옵니다."/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button x:Name="BtnToggleHud" Content="HUD 모니터" Width="86" Height="24" Margin="0,0,5,0"
+                                Background="#0369A1" Foreground="#E0F2FE" FontSize="11" FontWeight="Bold" BorderBrush="#38BDF8" BorderThickness="1"
+                                ToolTip="바탕화면 위에 CPU · RAM · 디스크 · 가동시간을 반투명 HUD 위젯으로 띄웁니다. (단축키: F3)"/>
                         <Button x:Name="BtnUiModeToggle" Content="어드밴스드 모드" Width="110" Height="24" Margin="0,0,5,0"
                                 Background="#6D28D9" Foreground="White" FontSize="11" FontWeight="Bold" BorderBrush="#7C3AED" BorderThickness="1"
                                 ToolTip="5개 탭에서 세부 항목을 직접 선택하는 어드밴스드 모드로 전환합니다. (단축키: F2)"/>
@@ -2031,6 +2034,7 @@ $SyncHash = [hashtable]::Synchronized(@{
     BtnFirewallManager    = (Get-Ctrl "BtnFirewallManager")
     BtnApplyAdvTweaks     = (Get-Ctrl "BtnApplyAdvTweaks")
     BtnCheckUpdate        = (Get-Ctrl "BtnCheckUpdate")
+    BtnToggleHud          = (Get-Ctrl "BtnToggleHud")
     BtnAppThemeToggle     = (Get-Ctrl "BtnAppThemeToggle")
     BtnUiModeToggle       = (Get-Ctrl "BtnUiModeToggle")
     SimpleModePanel       = (Get-Ctrl "SimpleModePanel")
@@ -3031,7 +3035,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.3.0.0"
+        $data["AppVersion"]     = "7.4.0.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -3443,11 +3447,100 @@ $script:LiveMetricsTimer.Add_Tick({
         $TxtLiveMetrics.Text = "실시간 모니터  |  CPU: ${cpuPct}%   ·   RAM: ${usedGb} / ${totGb} GB (${memPct}%)   ·   $($env:SystemDrive) 여유: ${freeGb} GB"
     } catch {}
 })
+# ==============================================================================
+# 시스템 트레이 아이콘 (최소화 대기 · 더블클릭 복원 · 우클릭 빠른 메뉴)
+# ==============================================================================
+$SyncHash.ForceExit = $false
+$SyncHash.TrayIcon  = $null
+
+function Ensure-SystemTrayIcon {
+    if ($null -ne $SyncHash.TrayIcon) { return $SyncHash.TrayIcon }
+    try {
+        Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+        $tray = New-Object System.Windows.Forms.NotifyIcon
+        $tray.Text = "Windows 초기 환경 최적화"
+        $icoLoaded = $false
+        $icoPath = Join-Path $ScriptDir "optimizer.ico"
+        if (Test-Path -LiteralPath $icoPath) {
+            try { $tray.Icon = New-Object System.Drawing.Icon($icoPath); $icoLoaded = $true } catch {}
+        }
+        if (-not $icoLoaded) {
+            try {
+                $curExe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+                if ($curExe -match '\.exe$') {
+                    $tray.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($curExe)
+                    $icoLoaded = $true
+                }
+            } catch {}
+        }
+        if (-not $icoLoaded) { $tray.Icon = [System.Drawing.SystemIcons]::Application }
+
+        $menu = New-Object System.Windows.Forms.ContextMenuStrip
+        $miOpen = $menu.Items.Add("메인 창 열기")
+        $miHud  = $menu.Items.Add("HUD 모니터 켜기 / 끄기")
+        $miRam  = $menu.Items.Add("RAM 워킹셋 즉시 정리")
+        [void]$menu.Items.Add("-")
+        $miExit = $menu.Items.Add("완전 종료")
+
+        $miOpen.Add_Click({
+            try {
+                if ($null -ne $SyncHash.Window) {
+                    $SyncHash.Window.Show()
+                    if ($SyncHash.Window.WindowState -eq [System.Windows.WindowState]::Minimized) {
+                        $SyncHash.Window.WindowState = [System.Windows.WindowState]::Normal
+                    }
+                    $SyncHash.Window.Activate() | Out-Null
+                }
+            } catch {}
+        })
+        $miHud.Add_Click({
+            try { Toggle-SystemHudOverlay } catch {}
+        })
+        $miRam.Add_Click({
+            try {
+                $beforeM = [SystemToolsHelper]::GetMemorySnapshotGB()
+                $trimmed = [SystemToolsHelper]::TrimAllWorkingSets()
+                $afterM  = [SystemToolsHelper]::GetMemorySnapshotGB()
+                $freedMb = [Math]::Max(0, [int](($beforeM[1] - $afterM[1]) * 1024))
+                Write-UiLog "[트레이 RAM 정리] 프로세스 ${trimmed}개 정리 완료 (약 ${freedMb} MB 확보)"
+                if ($null -ne $SyncHash.TrayIcon) {
+                    $SyncHash.TrayIcon.ShowBalloonTip(2500, "RAM 즉시 정리 완료", "프로세스 ${trimmed}개 정리 (약 ${freedMb} MB 확보)", [System.Windows.Forms.ToolTipIcon]::Info)
+                }
+            } catch {}
+        })
+        $miExit.Add_Click({
+            try {
+                $SyncHash.ForceExit = $true
+                if ($null -ne $SyncHash.Window) { $SyncHash.Window.Close() }
+            } catch {}
+        })
+
+        $tray.ContextMenuStrip = $menu
+        $tray.Add_DoubleClick({
+            try {
+                if ($null -ne $SyncHash.Window) {
+                    $SyncHash.Window.Show()
+                    if ($SyncHash.Window.WindowState -eq [System.Windows.WindowState]::Minimized) {
+                        $SyncHash.Window.WindowState = [System.Windows.WindowState]::Normal
+                    }
+                    $SyncHash.Window.Activate() | Out-Null
+                }
+            } catch {}
+        })
+        $SyncHash.TrayIcon = $tray
+        return $tray
+    } catch {
+        return $null
+    }
+}
+
 $window.Add_Closing({
     param($sender, $e)
+    if ($SyncHash.ForceExit) { return }
+
     if ($SyncHash.IsRunning) {
         $ans = [System.Windows.MessageBox]::Show(
-            "현재 백그라운드 작업이 실행 중입니다.`n작업을 중지하고 프로그램을 종료하시겠습니까?",
+            "현재 백그라운드 작업이 실행 중입니다.`n작업을 중지하고 프로그램을 완전 종료하시겠습니까?",
             "작업 진행 중 종료 확인", "YesNo", "Warning"
         )
         if ($ans -ne "Yes") {
@@ -3455,11 +3548,42 @@ $window.Add_Closing({
             return
         }
         $SyncHash.CancelRequested = $true
+        $SyncHash.ForceExit = $true
+        return
+    }
+
+    $closeChoice = [System.Windows.MessageBox]::Show(
+        "프로그램을 어떻게 종료하시겠습니까?`n`n• [예(Yes)] 시스템 트레이로 숨기기 (백그라운드 · HUD 유지)`n• [아니오(No)] 프로그램 완전 종료`n• [취소(Cancel)] 창 유지",
+        "종료 방식 선택", "YesNoCancel", "Question"
+    )
+    if ($closeChoice -eq "Yes") {
+        $e.Cancel = $true
+        $trayObj = Ensure-SystemTrayIcon
+        if ($null -ne $trayObj) {
+            $trayObj.Visible = $true
+            $trayObj.ShowBalloonTip(2500, "Windows 초기 환경 최적화", "시스템 트레이에서 실행 중입니다. (더블클릭: 창 열기 / 우클릭: 메뉴)", [System.Windows.Forms.ToolTipIcon]::Info)
+        }
+        $sender.Hide()
+        Write-UiLog "[트레이] 메인 창을 시스템 트레이로 숨겼습니다."
+    } elseif ($closeChoice -eq "No") {
+        $SyncHash.ForceExit = $true
+    } else {
+        $e.Cancel = $true
     }
 })
 $window.Add_Closed({
     $SyncHash.CancelRequested = $true
     try { if ($null -ne $script:LiveMetricsTimer) { $script:LiveMetricsTimer.Stop() } } catch {}
+    try { if ($null -ne $SyncHash.HudTimer) { $SyncHash.HudTimer.Stop() } } catch {}
+    try { if ($null -ne $SyncHash.HudWindow -and $SyncHash.HudWindow.IsVisible) { $SyncHash.HudWindow.Close() } } catch {}
+    try {
+        if ($null -ne $SyncHash.TrayIcon) {
+            $SyncHash.TrayIcon.Visible = $false
+            $SyncHash.TrayIcon.Dispose()
+            $SyncHash.TrayIcon = $null
+        }
+    } catch {}
+    try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch {}
 })
 
 # 창이 렌더링되기 직전 저장된 앱 UI 테마 선적용 (깜빡임 방지)
@@ -3513,7 +3637,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.3 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.4 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -3933,6 +4057,9 @@ $window.Add_PreviewKeyDown({
     } elseif ($e.Key -eq [System.Windows.Input.Key]::F2) {
         $e.Handled = $true
         Invoke-UiButtonClick $SyncHash.BtnUiModeToggle
+    } elseif ($e.Key -eq [System.Windows.Input.Key]::F3) {
+        $e.Handled = $true
+        Invoke-UiButtonClick $SyncHash.BtnToggleHud
     } elseif ($e.Key -eq [System.Windows.Input.Key]::Escape -and $SyncHash.IsRunning) {
         $e.Handled = $true
         Invoke-UiButtonClick $SyncHash.BtnCancelTask
@@ -3942,7 +4069,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.3.0.0"
+$script:AppVersion = "7.4.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -4046,6 +4173,7 @@ function Invoke-SelfUpgradeFromRelease {
             [System.IO.File]::WriteAllLines($cmdPath, $cmdLines, (New-Object System.Text.UTF8Encoding($false)))
             Write-UiLog "[자동 업데이트] $newTag 적용을 위해 현재 창을 종료하고 새 버전으로 자동 재실행합니다..."
             Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$cmdPath`"" -WindowStyle Hidden
+            $SyncHash.ForceExit = $true
             $window.Close()
         } else {
             $destExe = Join-Path $ScriptDir "Win11_Optimizer_Pro.exe"
@@ -4181,6 +4309,377 @@ $window.Add_ContentRendered({
         })
         $tmUpd.Start()
     } catch {}
+})
+
+# ==============================================================================
+# 반투명 실시간 시스템 모니터 오버레이 (HUD 위젯) + Windows 로그인 자동 시작
+# ==============================================================================
+$SyncHash.HudWindow = $null
+$SyncHash.HudTimer  = $null
+
+function Test-AutoHudScheduled {
+    try {
+        $t = Get-ScheduledTask -TaskName "Win11_Optimizer_AutoHud" -ErrorAction SilentlyContinue
+        return ($null -ne $t)
+    } catch { return $false }
+}
+
+function Set-AutoHudStartup([bool]$Enable) {
+    $taskName = "Win11_Optimizer_AutoHud"
+    if ($Enable) {
+        $curProc = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        if ($curProc -match 'Win11_Optimizer_Pro\.exe$') {
+            $action = New-ScheduledTaskAction -Execute $curProc -Argument "-HudOnly" -WorkingDirectory (Split-Path -Path $curProc -Parent)
+        } else {
+            $guiPs1 = Join-Path $ScriptDir "Win11_Optimizer_GUI.ps1"
+            $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$guiPs1`" -HudOnly" -WorkingDirectory $ScriptDir
+        }
+        $trigger   = New-ScheduledTaskTrigger -AtLogOn
+        $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+        $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
+        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Windows 로그인 시 Win11_Optimizer_Pro 실시간 반투명 HUD 자동 실행" -Force -ErrorAction Stop | Out-Null
+        return $true
+    } else {
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+        return $false
+    }
+}
+
+function Toggle-SystemHudOverlay {
+    param([switch]$ModalMode)
+    if (-not $ModalMode -and $null -ne $SyncHash.HudWindow -and $SyncHash.HudWindow.IsVisible) {
+        try { if ($null -ne $SyncHash.HudTimer) { $SyncHash.HudTimer.Stop() } } catch {}
+        try { $SyncHash.HudWindow.Close() } catch {}
+        $SyncHash.HudWindow = $null
+        $SyncHash.HudTimer  = $null
+        if ($null -ne $SyncHash.BtnToggleHud) { $SyncHash.BtnToggleHud.Content = "HUD 모니터" }
+        Write-UiLog "[HUD 모니터] 반투명 시스템 모니터 오버레이를 닫았습니다."
+        return
+    }
+
+    [xml]$hudXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="System HUD"
+        Width="276" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" Opacity="0.84"
+        FontFamily="Malgun Gothic">
+    <Border x:Name="HudRootBorder" Background="#E60F172A" BorderBrush="#8838BDF8" BorderThickness="1.2" CornerRadius="10" Padding="12,10">
+        <StackPanel>
+            <!-- 상단 타이틀 & 투명도/고정/닫기 바 (드래그 이동 가능) -->
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="7" Height="7" Fill="#38BDF8" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="시스템 실시간 HUD" Foreground="#F8FAFC" FontSize="12" FontWeight="Bold" VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnHudOpDown" Content="−" Width="20" Height="20" Margin="0,0,2,0"
+                            Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" FontSize="11" FontWeight="Bold" ToolTip="더 투명하게"/>
+                    <Button x:Name="BtnHudOpUp" Content="+" Width="20" Height="20" Margin="0,0,4,0"
+                            Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" FontSize="11" FontWeight="Bold" ToolTip="더 선명하게"/>
+                    <Button x:Name="BtnHudPin" Content="고정" Width="32" Height="20" Margin="0,0,4,0"
+                            Background="#0284C7" Foreground="White" BorderThickness="0" FontSize="10" FontWeight="Bold" ToolTip="항상 위에 표시 켜기/끄기"/>
+                    <Button x:Name="BtnHudClose" Content="✕" Width="20" Height="20"
+                            Background="#991B1B" Foreground="White" BorderThickness="0" FontSize="10" FontWeight="Bold" ToolTip="HUD 닫기"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- CPU -->
+            <Grid Margin="0,0,0,2">
+                <TextBlock Text="CPU 사용률" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold"/>
+                <TextBlock x:Name="TxtHudCpu" Text="측정 중..." HorizontalAlignment="Right" Foreground="#38BDF8" FontSize="11.5" FontWeight="Bold"/>
+            </Grid>
+            <ProgressBar x:Name="PrgHudCpu" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1E293B" Foreground="#38BDF8" BorderThickness="0" Margin="0,0,0,8"/>
+
+            <!-- RAM + 미니 정리 버튼 -->
+            <Grid Margin="0,0,0,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="메모리 (RAM)" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock x:Name="TxtHudRam" Grid.Column="1" Text="측정 중..." HorizontalAlignment="Right" Foreground="#34D399" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <Button x:Name="BtnHudTrimRam" Grid.Column="2" Content="정리" Width="32" Height="17"
+                        Background="#065F46" Foreground="#A7F3D0" BorderThickness="0" FontSize="9.5" FontWeight="Bold" ToolTip="RAM 워킹셋 즉시 정리"/>
+            </Grid>
+            <ProgressBar x:Name="PrgHudRam" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1E293B" Foreground="#34D399" BorderThickness="0" Margin="0,0,0,8"/>
+
+            <!-- OS 드라이브 -->
+            <Grid Margin="0,0,0,2">
+                <TextBlock x:Name="TxtHudDriveLabel" Text="C: 드라이브" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold"/>
+                <TextBlock x:Name="TxtHudDrive" Text="측정 중..." HorizontalAlignment="Right" Foreground="#FBBF24" FontSize="11" FontWeight="Bold"/>
+            </Grid>
+            <ProgressBar x:Name="PrgHudDrive" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1E293B" Foreground="#FBBF24" BorderThickness="0" Margin="0,0,0,8"/>
+
+            <!-- 하단 요약 (프로세스 수 · 가동 시간 · 투명도) -->
+            <Border Background="#991E293B" CornerRadius="6" Padding="8,5" Margin="0,0,0,6">
+                <Grid>
+                    <TextBlock x:Name="TxtHudMeta" Text="프로세스: -  |  가동: -" Foreground="#CBD5E1" FontSize="10.5"/>
+                    <TextBlock x:Name="TxtHudOpacity" Text="84%" HorizontalAlignment="Right" Foreground="#64748B" FontSize="10" FontWeight="Bold"/>
+                </Grid>
+            </Border>
+
+            <!-- 하단 시작 자동실행 등록 & 메인 앱 열기 바 -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="BtnHudAutoStart" Grid.Column="0" Content="시작 시 HUD 자동실행: OFF" Height="22" Margin="0,0,5,0"
+                        Background="#1E293B" Foreground="#94A3B8" BorderBrush="#334155" BorderThickness="1" FontSize="10" FontWeight="Bold"
+                        ToolTip="Windows 로그인 시 UAC 팝업 없이 반투명 HUD만 자동으로 띄우도록 작업 스케줄러에 등록/해제합니다."/>
+                <Button x:Name="BtnHudOpenMain" Grid.Column="1" Content="메인 열기" Width="56" Height="22"
+                        Background="#1E3A8A" Foreground="#BFDBFE" BorderBrush="#2563EB" BorderThickness="1" FontSize="10" FontWeight="Bold"
+                        ToolTip="Win11_Optimizer_Pro 전체 설정 창을 엽니다."/>
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>
+"@
+
+    $hudRdr = New-Object System.Xml.XmlNodeReader $hudXaml
+    $hudWin = [Windows.Markup.XamlReader]::Load($hudRdr)
+
+    try {
+        $wa = [System.Windows.SystemParameters]::WorkArea
+        $hudWin.Left = [Math]::Max($wa.Left + 8, $wa.Right - $hudWin.Width - 18)
+        $hudWin.Top  = $wa.Top + 18
+    } catch {}
+
+    $ctx = @{
+        Win        = $hudWin
+        TxtCpu     = $hudWin.FindName("TxtHudCpu")
+        PrgCpu     = $hudWin.FindName("PrgHudCpu")
+        TxtRam     = $hudWin.FindName("TxtHudRam")
+        PrgRam     = $hudWin.FindName("PrgHudRam")
+        TxtDrvLbl  = $hudWin.FindName("TxtHudDriveLabel")
+        TxtDrv     = $hudWin.FindName("TxtHudDrive")
+        PrgDrv     = $hudWin.FindName("PrgHudDrive")
+        TxtMeta    = $hudWin.FindName("TxtHudMeta")
+        TxtOp      = $hudWin.FindName("TxtHudOpacity")
+        BtnOpDown  = $hudWin.FindName("BtnHudOpDown")
+        BtnOpUp    = $hudWin.FindName("BtnHudOpUp")
+        BtnPin     = $hudWin.FindName("BtnHudPin")
+        BtnClose     = $hudWin.FindName("BtnHudClose")
+        BtnTrimRam   = $hudWin.FindName("BtnHudTrimRam")
+        BtnAutoStart = $hudWin.FindName("BtnHudAutoStart")
+        BtnOpenMain  = $hudWin.FindName("BtnHudOpenMain")
+        SyncHash     = $SyncHash
+        ScriptDir    = $ScriptDir
+        ModalMode    = [bool]$ModalMode
+    }
+    $hudWin.Tag            = $ctx
+    $ctx.BtnOpDown.Tag     = $ctx
+    $ctx.BtnOpUp.Tag       = $ctx
+    $ctx.BtnPin.Tag        = $ctx
+    $ctx.BtnClose.Tag      = $ctx
+    $ctx.BtnTrimRam.Tag    = $ctx
+    $ctx.BtnAutoStart.Tag  = $ctx
+    $ctx.BtnOpenMain.Tag   = $ctx
+
+    # 시작 시 자동실행 현재 상태 반영
+    $isAutoOn = Test-AutoHudScheduled
+    if ($isAutoOn) {
+        $ctx.BtnAutoStart.Content    = "시작 시 HUD 자동실행: ON"
+        $ctx.BtnAutoStart.Background = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#065F46")))
+        $ctx.BtnAutoStart.Foreground = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#A7F3D0")))
+    }
+
+    $ctx.BtnAutoStart.Add_Click({
+        param($s, $e)
+        try {
+            $c = $s.Tag
+            $curOn = Test-AutoHudScheduled
+            $newState = Set-AutoHudStartup (-not $curOn)
+            if ($newState) {
+                $s.Content    = "시작 시 HUD 자동실행: ON"
+                $s.Background = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#065F46")))
+                $s.Foreground = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#A7F3D0")))
+                if (-not $c.ModalMode) { Write-UiLog "[HUD 자동시작] Windows 로그인 시 HUD 자동 실행이 등록되었습니다. (작업 스케줄러: Win11_Optimizer_AutoHud)" }
+                [System.Windows.MessageBox]::Show("Windows 시작 시 HUD 자동 실행이 등록되었습니다!`n다음 로그인부터 반투명 HUD가 자동으로 띄워집니다.", "시작 자동실행 등록 완료", "OK", "Information")
+            } else {
+                $s.Content    = "시작 시 HUD 자동실행: OFF"
+                $s.Background = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#1E293B")))
+                $s.Foreground = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#94A3B8")))
+                if (-not $c.ModalMode) { Write-UiLog "[HUD 자동시작] Windows 로그인 시 HUD 자동 실행이 해제되었습니다." }
+                [System.Windows.MessageBox]::Show("Windows 시작 시 HUD 자동 실행이 해제되었습니다.", "시작 자동실행 해제 완료", "OK", "Information")
+            }
+        } catch {
+            [System.Windows.MessageBox]::Show("시작 자동실행 설정 실패: $($_.Exception.Message)", "오류", "OK", "Error")
+        }
+    })
+
+    $ctx.BtnOpenMain.Add_Click({
+        param($s, $e)
+        try {
+            $c = $s.Tag
+            if ($c.ModalMode) {
+                $curProc = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+                if ($curProc -match 'Win11_Optimizer_Pro\.exe$') {
+                    Start-Process -FilePath $curProc
+                } else {
+                    $guiPs1 = Join-Path $c.ScriptDir "Win11_Optimizer_GUI.ps1"
+                    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$guiPs1`""
+                }
+            } elseif ($null -ne $c.SyncHash -and $null -ne $c.SyncHash.Window) {
+                $c.SyncHash.Window.Show()
+                if ($c.SyncHash.Window.WindowState -eq [System.Windows.WindowState]::Minimized) {
+                    $c.SyncHash.Window.WindowState = [System.Windows.WindowState]::Normal
+                }
+                $c.SyncHash.Window.Activate() | Out-Null
+            }
+        } catch {}
+    })
+
+    $ctx.TxtDrvLbl.Text = "$($env:SystemDrive) 드라이브"
+
+    # 드래그 이동 지원 ($s.Tag 사용으로 ps2exe 스코프 완전 독립)
+    $hudWin.Add_MouseLeftButtonDown({
+        param($s, $e)
+        if ($e.LeftButton -eq [System.Windows.Input.MouseButtonState]::Pressed) {
+            try { $s.DragMove() } catch {}
+        }
+    })
+
+    $ctx.BtnOpDown.Add_Click({
+        param($s, $e)
+        try {
+            $c = $s.Tag
+            if ($null -eq $c -or $null -eq $c.Win) { return }
+            $next = [Math]::Max(0.30, [Math]::Round($c.Win.Opacity - 0.10, 2))
+            $c.Win.Opacity = $next
+            $c.TxtOp.Text = "$([int]($next * 100))%"
+        } catch {}
+    })
+    $ctx.BtnOpUp.Add_Click({
+        param($s, $e)
+        try {
+            $c = $s.Tag
+            if ($null -eq $c -or $null -eq $c.Win) { return }
+            $next = [Math]::Min(0.98, [Math]::Round($c.Win.Opacity + 0.10, 2))
+            $c.Win.Opacity = $next
+            $c.TxtOp.Text = "$([int]($next * 100))%"
+        } catch {}
+    })
+    $ctx.BtnPin.Add_Click({
+        param($s, $e)
+        try {
+            $c = $s.Tag
+            if ($null -eq $c -or $null -eq $c.Win) { return }
+            $c.Win.Topmost = (-not $c.Win.Topmost)
+            if ($c.Win.Topmost) {
+                $c.BtnPin.Content = "고정"
+                $c.BtnPin.Background = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#0284C7")))
+            } else {
+                $c.BtnPin.Content = "해제"
+                $c.BtnPin.Background = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#475569")))
+            }
+        } catch {}
+    })
+    $ctx.BtnTrimRam.Add_Click({
+        param($s, $e)
+        try {
+            $beforeMem = [SystemToolsHelper]::GetMemorySnapshotGB()
+            $trimmed = [SystemToolsHelper]::TrimAllWorkingSets()
+            $afterMem  = [SystemToolsHelper]::GetMemorySnapshotGB()
+            $freedMb = [Math]::Max(0, [int](($beforeMem[1] - $afterMem[1]) * 1024))
+            Write-UiLog "[HUD RAM 정리] 프로세스 ${trimmed}개 워킹셋 정리 완료 (약 ${freedMb} MB 확보)"
+        } catch {}
+    })
+
+    $hudTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $hudTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
+    $hudTimer.Tag = $ctx
+    $ctx.Timer = $hudTimer
+
+    $updateHudFn = {
+        param($c)
+        if ($null -eq $c -or $null -eq $c.Win) { return }
+        try {
+            $cpuPct = [int][Math]::Round([SystemToolsHelper]::GetCpuUsagePercent())
+            $mem    = [SystemToolsHelper]::GetMemorySnapshotGB()
+            $totGb  = "{0:N1}" -f $mem[0]
+            $usedGb = "{0:N1}" -f $mem[1]
+            $memPct = [int]$mem[3]
+
+            $drvInfo = New-Object System.IO.DriveInfo($env:SystemDrive)
+            $drvTotGb  = [Math]::Max(0.1, $drvInfo.TotalSize / 1GB)
+            $drvFreeGb = $drvInfo.AvailableFreeSpace / 1GB
+            $drvUsedPct = [int][Math]::Min(100, [Math]::Max(0, [Math]::Round((($drvTotGb - $drvFreeGb) / $drvTotGb) * 100)))
+
+            $c.TxtCpu.Text = "${cpuPct}%"
+            $c.PrgCpu.Value = $cpuPct
+            $cpuHex = if ($cpuPct -ge 85) { "#EF4444" } elseif ($cpuPct -ge 65) { "#F59E0B" } else { "#38BDF8" }
+            $cpuBrush = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString($cpuHex))
+            $c.TxtCpu.Foreground = $cpuBrush; $c.PrgCpu.Foreground = $cpuBrush
+
+            $c.TxtRam.Text = "${usedGb}/${totGb} GB (${memPct}%)"
+            $c.PrgRam.Value = $memPct
+            $ramHex = if ($memPct -ge 85) { "#EF4444" } elseif ($memPct -ge 70) { "#F59E0B" } else { "#34D399" }
+            $ramBrush = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString($ramHex))
+            $c.TxtRam.Foreground = $ramBrush; $c.PrgRam.Foreground = $ramBrush
+
+            $c.TxtDrv.Text = ("여유 {0:N1} GB ({1}%)" -f $drvFreeGb, $drvUsedPct)
+            $c.PrgDrv.Value = $drvUsedPct
+            $drvHex = if ($drvUsedPct -ge 90) { "#EF4444" } elseif ($drvUsedPct -ge 80) { "#F59E0B" } else { "#FBBF24" }
+            $drvBrush = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString($drvHex))
+            $c.TxtDrv.Foreground = $drvBrush; $c.PrgDrv.Foreground = $drvBrush
+
+            $procCnt = (Get-Process -ErrorAction SilentlyContinue).Count
+            $upSpan = [TimeSpan]::FromMilliseconds([Environment]::TickCount -band 0x7FFFFFFF)
+            $upStr = if ($upSpan.Days -gt 0) { "$($upSpan.Days)일 $($upSpan.Hours)시간" } else { "$($upSpan.Hours)시간 $($upSpan.Minutes)분" }
+            $c.TxtMeta.Text = "프로세스: ${procCnt}개  |  가동: $upStr"
+        } catch {}
+    }
+    $ctx.UpdateFn = $updateHudFn
+
+    $hudTimer.Add_Tick({
+        param($s, $e)
+        $c = $s.Tag
+        if ($null -ne $c -and $null -ne $c.UpdateFn) { & $c.UpdateFn $c }
+    })
+
+    $ctx.BtnClose.Add_Click({
+        param($s, $e)
+        try {
+            $c = $s.Tag
+            if ($null -ne $c -and $null -ne $c.Win) { $c.Win.Close() }
+        } catch {}
+    })
+    $hudWin.Add_Closed({
+        param($s, $e)
+        try {
+            $c = $s.Tag
+            if ($null -ne $c -and $null -ne $c.Timer) { $c.Timer.Stop() }
+            if ($null -ne $c -and $null -ne $c.SyncHash) {
+                $c.SyncHash.HudWindow = $null
+                $c.SyncHash.HudTimer  = $null
+                if ($null -ne $c.SyncHash.BtnToggleHud) { $c.SyncHash.BtnToggleHud.Content = "HUD 모니터" }
+            }
+        } catch {}
+    })
+
+    $SyncHash.HudWindow = $hudWin
+    $SyncHash.HudTimer  = $hudTimer
+    & $updateHudFn $ctx
+    $hudTimer.Start()
+    if ($ModalMode) {
+        $hudWin.ShowDialog() | Out-Null
+    } else {
+        $hudWin.Show()
+        if ($null -ne $SyncHash.BtnToggleHud) { $SyncHash.BtnToggleHud.Content = "HUD 끄기" }
+        Write-UiLog "[HUD 모니터] 반투명 실시간 시스템 모니터 오버레이를 띄웠습니다. (드래그 이동 · +/- 투명도 조절 · 시작 자동실행)"
+    }
+}
+
+$SyncHash.BtnToggleHud.Add_Click({
+    Toggle-SystemHudOverlay
 })
 
 $BtnOpenLogFolder.Add_Click({
@@ -9949,5 +10448,12 @@ $SyncHash.BtnFirewallManager.Add_Click({
 })
 
 # >>> MODULE: src/99_Launch.ps1
-# GUI 창 실행
-$window.ShowDialog() | Out-Null
+# GUI 창 실행 (-HudOnly 인자 전달 시 반투명 HUD 위젯만 단독 실행)
+# 일반 실행 시 Show() + Dispatcher::Run()을 사용해 트레이 숨기기($window.Hide())에서도 프로세스가 유지되도록 함
+$isHudOnlyMode = @([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^[-/]HudOnly$' }).Count -gt 0
+if ($isHudOnlyMode) {
+    Toggle-SystemHudOverlay -ModalMode | Out-Null
+} else {
+    $window.Show()
+    [System.Windows.Threading.Dispatcher]::Run()
+}
