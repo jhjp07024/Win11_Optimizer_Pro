@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Win11_Optimizer_Pro 모듈 번들러 · 검증기 · ps2exe 빌드 스크립트
 .DESCRIPTION
