@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.2 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.3 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -293,7 +293,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v7.2.0.0)"
+        Title="Windows 초기 환경 최적화 (v7.3.0.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -875,7 +875,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.2.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.3.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -1628,6 +1628,15 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                                                 ToolTip="저장한 winget 스냅샷 JSON 파일을 선택해 앱을 일괄 설치합니다."/>
                                     </UniformGrid>
 
+                                    <UniformGrid Columns="2" Margin="0,0,0,6">
+                                        <Button x:Name="BtnCreateSystemImage" Content="시스템 전체 이미지 백업" Height="30" Margin="0,0,4,0"
+                                                Background="#0F766E" Foreground="White" FontSize="11.5" FontWeight="Bold"
+                                                ToolTip="Windows 내장 wbadmin(VSS)으로 C: OS 전체 시스템 이미지(WindowsImageBackup)를 다른 NTFS 드라이브(D:·외장 SSD)에 생성합니다."/>
+                                        <Button x:Name="BtnRestoreSystemImage" Content="시스템 이미지 복원 · 탐색" Height="30" Margin="4,0,0,0"
+                                                Background="#115E59" Foreground="White" FontSize="11.5" FontWeight="Bold"
+                                                ToolTip="백업된 WindowsImageBackup을 검증한 뒤 전체 복원(WinRE 복구 환경 진입) 또는 VHDX 읽기 전용 마운트로 파일만 꺼냅니다."/>
+                                    </UniformGrid>
+
                                     <Button x:Name="BtnExportAppsSnapshot" Content="현재 PC 앱 목록 -> apps.json 자동 추출" Height="27"
                                             Style="{StaticResource BtnTintBlueStyle}" FontSize="11" FontWeight="Bold"
                                             ToolTip="winget으로 감지되는 현재 PC 설치 앱들을 2번 탭용 apps.json 형식으로 내보냅니다."/>
@@ -2009,6 +2018,8 @@ $SyncHash = [hashtable]::Synchronized(@{
     BtnRestoreWifi        = (Get-Ctrl "BtnRestoreWifi")
     BtnExportWingetApps   = (Get-Ctrl "BtnExportWingetApps")
     BtnImportWingetApps   = (Get-Ctrl "BtnImportWingetApps")
+    BtnCreateSystemImage  = (Get-Ctrl "BtnCreateSystemImage")
+    BtnRestoreSystemImage = (Get-Ctrl "BtnRestoreSystemImage")
     BtnExportAppsSnapshot = (Get-Ctrl "BtnExportAppsSnapshot")
     BtnCheckLicense       = (Get-Ctrl "BtnCheckLicense")
     BtnRestoreLicense     = (Get-Ctrl "BtnRestoreLicense")
@@ -2052,6 +2063,7 @@ $SyncHash.ActionButtons = @(
     $SyncHash.BtnDiagStorage, $SyncHash.BtnDiagCrashLog, $SyncHash.BtnDiagBattery,
     $SyncHash.BtnPreFormatFullBackup, $SyncHash.BtnPostFormatFullRestore, $SyncHash.BtnBackupDrivers, $SyncHash.BtnRestoreDrivers, $SyncHash.BtnBackupWifi,
     $SyncHash.BtnRestoreWifi, $SyncHash.BtnExportWingetApps, $SyncHash.BtnImportWingetApps,
+    $SyncHash.BtnCreateSystemImage, $SyncHash.BtnRestoreSystemImage,
     $SyncHash.BtnExportAppsSnapshot, $SyncHash.BtnCheckLicense, $SyncHash.BtnRestoreLicense, $SyncHash.BtnExportHtmlReport,
     $SyncHash.BtnOptimizeRam, $SyncHash.BtnProcessManager, $SyncHash.BtnLargeFileFinder,
     $SyncHash.BtnDnsBenchmark, $SyncHash.BtnFirewallManager, $SyncHash.BtnApplyAdvTweaks,
@@ -3019,7 +3031,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.2.0.0"
+        $data["AppVersion"]     = "7.3.0.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -3501,7 +3513,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.2 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.3 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -3930,7 +3942,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.2.0.0"
+$script:AppVersion = "7.3.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -7751,6 +7763,227 @@ $SyncHash.BtnImportWingetApps.Add_Click({
         } catch {
             Bg-Log "[오류] winget 스냅샷 복원 실패: $($_.Exception.Message)"
             Bg-Progress 0 "오류 발생"
+        }
+    }
+})
+
+# [카드 A-5] 시스템 전체 이미지 백업 생성 (wbadmin / VSS)
+$SyncHash.BtnCreateSystemImage.Add_Click({
+    $sysDrive = $env:SystemDrive.TrimEnd('\')
+    $candidates = @([System.IO.DriveInfo]::GetDrives() | Where-Object {
+        $_.IsReady -and ($_.DriveType -eq "Fixed" -or $_.DriveType -eq "Removable") -and
+        $_.DriveFormat -eq "NTFS" -and
+        (-not $_.Name.TrimEnd('\').Equals($sysDrive, [System.StringComparison]::OrdinalIgnoreCase))
+    })
+    if ($candidates.Count -eq 0) {
+        [System.Windows.MessageBox]::Show(
+            "시스템 전체 이미지를 저장할 대상 드라이브가 없습니다.`n`n• OS 드라이브($sysDrive)에는 자기 자신의 시스템 이미지를 저장할 수 없습니다.`n• NTFS 형식의 다른 드라이브(예: D: 또는 외장 SSD/HDD)를 연결한 뒤 다시 시도해 주세요.",
+            "백업 대상 드라이브 없음", "OK", "Warning"
+        )
+        return
+    }
+
+    $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
+    $selectedRoot = $null
+    try {
+        $fbd.Description = "시스템 전체 이미지(WindowsImageBackup)를 저장할 드라이브(예: D:\ 또는 외장 SSD)를 선택하세요 (C: 제외, NTFS 필수)"
+        $fbd.SelectedPath = $candidates[0].Name
+        if ($fbd.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        $selectedRoot = [System.IO.Path]::GetPathRoot($fbd.SelectedPath)
+    } finally {
+        $fbd.Dispose()
+    }
+
+    $targetDrive = $selectedRoot.TrimEnd('\')
+    if ($targetDrive.Equals($sysDrive, [System.StringComparison]::OrdinalIgnoreCase)) {
+        [System.Windows.MessageBox]::Show("OS 드라이브($sysDrive) 자체에는 시스템 이미지를 저장할 수 없습니다.`nD: 드라이브나 외장 SSD/HDD를 선택해 주세요.", "드라이브 선택 오류", "OK", "Warning")
+        return
+    }
+
+    try {
+        $tInfo = New-Object System.IO.DriveInfo($selectedRoot)
+        $cInfo = New-Object System.IO.DriveInfo("$sysDrive\")
+        if (-not $tInfo.IsReady -or $tInfo.DriveFormat -ne "NTFS") {
+            [System.Windows.MessageBox]::Show("선택한 드라이브($targetDrive)는 NTFS 형식이 아닙니다. Windows 시스템 이미지는 NTFS 드라이브에만 저장할 수 있습니다.", "파일 시스템 오류", "OK", "Warning")
+            return
+        }
+        $cUsedGb = [math]::Round(($cInfo.TotalSize - $cInfo.AvailableFreeSpace) / 1GB, 1)
+        $tFreeGb = [math]::Round($tInfo.AvailableFreeSpace / 1GB, 1)
+        if ($tFreeGb -lt ($cUsedGb + 2)) {
+            $lowAns = [System.Windows.MessageBox]::Show(
+                "여유 공간이 부족할 수 있습니다!`n`n• 현재 $sysDrive 사용 용량: 약 ${cUsedGb} GB`n• 대상 $targetDrive 여유 공간: 약 ${tFreeGb} GB`n`n그래도 시스템 이미지 백업을 시도하시겠습니까?",
+                "용량 부족 주의", "YesNo", "Warning"
+            )
+            if ($lowAns -ne "Yes") { return }
+        }
+    } catch {
+        [System.Windows.MessageBox]::Show("드라이브 정보를 확인하는 중 오류가 발생했습니다: $($_.Exception.Message)", "오류", "OK", "Error")
+        return
+    }
+
+    $ans = [System.Windows.MessageBox]::Show(
+        "현재 Windows 11 전체 시스템 이미지를 생성하시겠습니까?`n`n• 백업 대상: $sysDrive (OS + 부팅/복구 파티션 전체)`n• 저장 위치: $targetDrive\WindowsImageBackup\`n• 예상 크기: 최대 약 ${cUsedGb} GB (디스크 속도에 따라 10~40분 소요)`n`n※ 백업 중에도 PC를 계속 사용할 수 있으며, 하단 [작업 중지]로 안전하게 중단할 수 있습니다.",
+        "시스템 전체 이미지 백업 확인", "YesNo", "Question"
+    )
+    if ($ans -ne "Yes") { return }
+
+    Clear-UiLog
+    Start-BackgroundTask -Parameters @{ TargetDrive = $targetDrive; SysDrive = $sysDrive } -ScriptBlock {
+        $tDrv = $Params.TargetDrive
+        $sDrv = $Params.SysDrive
+        Bg-Progress 5 "Windows 시스템 이미지 백업(wbadmin) 초기화 중..."
+        Bg-Log "=== [시스템 이미지 백업] $sDrv 전체 -> $tDrv\WindowsImageBackup 생성 시작 ==="
+        try {
+            $wbExe = Join-Path $env:SystemRoot "System32\wbadmin.exe"
+            if (-not (Test-Path -LiteralPath $wbExe)) {
+                throw "wbadmin.exe를 찾을 수 없습니다. (Windows 기본 백업 엔진 필요)"
+            }
+
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $wbExe
+            $psi.Arguments = "start backup -backupTarget:$tDrv -include:$sDrv -allCritical -quiet"
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError  = $true
+            $psi.CreateNoWindow = $true
+            $proc = New-Object System.Diagnostics.Process
+            $proc.StartInfo = $psi
+            [void]$proc.Start()
+
+            $lastPct = 5
+            while (-not $proc.HasExited) {
+                if ($SyncHash.CancelRequested) {
+                    Bg-Log "[중지 요청] wbadmin 백업 작업을 안전하게 중단하는 중..."
+                    try { & $wbExe stop job -quiet 2>&1 | Out-Null } catch {}
+                    Start-Sleep -Milliseconds 1200
+                    if (-not $proc.HasExited) { try { $proc.Kill() } catch {} }
+                    throw "사용자에 의해 시스템 이미지 백업이 중단되었습니다."
+                }
+                while (-not $proc.StandardOutput.EndOfStream) {
+                    $line = $proc.StandardOutput.ReadLine()
+                    if (-not [string]::IsNullOrWhiteSpace($line)) {
+                        Bg-Log ("  " + $line.Trim())
+                        if ($line -match '(\d{1,3})%') {
+                            $pVal = [int]$Matches[1]
+                            if ($pVal -gt $lastPct -and $pVal -le 99) {
+                                $lastPct = $pVal
+                                Bg-Progress $lastPct "시스템 전체 이미지 생성 중 ($lastPct%)..."
+                            }
+                        }
+                    }
+                    if ($SyncHash.CancelRequested) { break }
+                }
+                Start-Sleep -Milliseconds 400
+            }
+
+            $errOut = $proc.StandardError.ReadToEnd()
+            $exitCode = $proc.ExitCode
+            $proc.Dispose()
+
+            if ($exitCode -ne 0) {
+                if (-not [string]::IsNullOrWhiteSpace($errOut)) { Bg-Log "  [상세 오류] $($errOut.Trim())" }
+                throw "wbadmin 백업이 종료 코드 $exitCode(으)로 실패했습니다. (대상 드라이브 여유 공간 및 VSS 서비스를 확인하세요.)"
+            }
+
+            Bg-Progress 100 "완료: 시스템 전체 이미지 백업 생성됨 ($tDrv\WindowsImageBackup)"
+            Bg-Log "=== [시스템 이미지 백업 완료] 저장 위치: $tDrv\WindowsImageBackup ==="
+            $SyncHash.SysImgCreatedDrive = $tDrv
+        } catch {
+            $SyncHash.SysImgCreatedDrive = $null
+            Bg-Log "[중단/오류] 시스템 이미지 백업 실패: $($_.Exception.Message)"
+            Bg-Progress 0 "시스템 이미지 백업 중단됨"
+        }
+    } -OnCompleted {
+        $drv = $SyncHash.SysImgCreatedDrive
+        $SyncHash.SysImgCreatedDrive = $null
+        if ($drv) {
+            [System.Windows.MessageBox]::Show(
+                "Windows 11 전체 시스템 이미지 백업이 완료되었습니다!`n`n• 저장 위치: $drv\WindowsImageBackup\`n• 전체 복원 시 [시스템 이미지 복원 · 탐색] 버튼을 눌러 Windows 복구 환경(WinRE)으로 바로 진입할 수 있습니다.",
+                "시스템 이미지 백업 완료", "OK", "Information"
+            )
+        }
+    }
+})
+
+# [카드 A-6] 시스템 이미지 복원 (WinRE 복구 환경 진입) 또는 VHDX 파일 탐색(읽기 전용 마운트)
+$SyncHash.BtnRestoreSystemImage.Add_Click({
+    $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
+    $selectedPath = $null
+    try {
+        $fbd.Description = "'WindowsImageBackup' 폴더가 저장된 드라이브(예: D:\) 또는 WindowsImageBackup 폴더를 선택하세요"
+        if ($fbd.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        $selectedPath = $fbd.SelectedPath
+    } finally {
+        $fbd.Dispose()
+    }
+
+    $rootDrive = ([System.IO.Path]::GetPathRoot($selectedPath)).TrimEnd('\')
+    $imgFolder = Join-Path "$rootDrive\" "WindowsImageBackup"
+    if (-not (Test-Path -LiteralPath $imgFolder)) {
+        [System.Windows.MessageBox]::Show(
+            "선택한 드라이브($rootDrive)에 'WindowsImageBackup' 폴더가 없습니다.`n[시스템 전체 이미지 백업]으로 생성된 백업 드라이브를 선택해 주세요.",
+            "시스템 이미지 없음", "OK", "Warning"
+        )
+        return
+    }
+
+    $vhdxFiles = @(Get-ChildItem -LiteralPath $imgFolder -Recurse -Filter "*.vhdx" -File -ErrorAction SilentlyContinue | Sort-Object Length -Descending)
+    $vhdxCount = $vhdxFiles.Count
+    $verSummary = ""
+    try {
+        $wbExe = Join-Path $env:SystemRoot "System32\wbadmin.exe"
+        if (Test-Path -LiteralPath $wbExe) {
+            $vOut = & $wbExe get versions -backupTarget:$rootDrive 2>&1 | Out-String
+            $mTime = [regex]::Match($vOut, '(?:Backup time|백업 시간)\s*:\s*([^\r\n]+)')
+            if ($mTime.Success) { $verSummary = "`n• 최근 백업 시점: $($mTime.Groups[1].Value.Trim())" }
+        }
+    } catch {}
+
+    $choice = [System.Windows.MessageBox]::Show(
+        "유효한 시스템 백업 이미지를 확인했습니다! ($imgFolder, VHDX ${vhdxCount}개)$verSummary`n`n원하시는 복원 방식을 선택하세요:`n`n• [예(Yes)] 전체 시스템 통째 복원 -> Windows 복구 환경(WinRE)으로 재부팅`n• [아니오(No)] 특정 파일만 꺼내기 -> 백업 이미지(.vhdx)를 읽기 전용 드라이브로 마운트`n• [취소(Cancel)] 닫기",
+        "시스템 이미지 복원 방식 선택", "YesNoCancel", "Question"
+    )
+
+    if ($choice -eq "Yes") {
+        $confirmWinRe = [System.Windows.MessageBox]::Show(
+            "지금 PC를 Windows 복구 환경(WinRE)으로 즉시 재부팅하시겠습니까?`n`n[재부팅 후 복원 순서]`n1. [문제 해결] 선택`n2. [고급 옵션] > [시스템 이미지 복구] 선택`n3. $rootDrive 드라이브의 백업 이미지를 선택해 복원 시작`n`n※ 열려 있는 문서와 작업은 먼저 저장해 주세요.",
+            "WinRE 복구 환경 재부팅 확인", "YesNo", "Warning"
+        )
+        if ($confirmWinRe -eq "Yes") {
+            Write-UiLog "[시스템 이미지 복원] Windows 복구 환경(WinRE)으로 재부팅을 시작합니다..."
+            try {
+                Start-Process -FilePath "shutdown.exe" -ArgumentList "/r /o /f /t 0" -ErrorAction Stop
+            } catch {
+                Write-UiLog "[오류] WinRE 재부팅 실패: $($_.Exception.Message)"
+                [System.Windows.MessageBox]::Show("WinRE 재부팅 실패: $($_.Exception.Message)", "오류", "OK", "Error")
+            }
+        }
+    } elseif ($choice -eq "No") {
+        if ($vhdxCount -eq 0) {
+            [System.Windows.MessageBox]::Show("마운트할 .vhdx 가상 디스크 파일을 찾지 못했습니다.", "안내", "OK", "Warning")
+            return
+        }
+        $mainVhdx = $vhdxFiles[0].FullName
+        Clear-UiLog
+        Write-UiLog "[시스템 이미지 탐색] 읽기 전용 마운트 시도: $mainVhdx"
+        try {
+            $img = Mount-DiskImage -ImagePath $mainVhdx -Access ReadOnly -PassThru -ErrorAction Stop
+            $vols = @($img | Get-Disk | Get-Partition | Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter })
+            if ($vols.Count -gt 0) {
+                $drvLetter = "$($vols[0].DriveLetter):\"
+                Write-UiLog "[마운트 완료] 백업 이미지가 읽기 전용 드라이브($drvLetter)로 연결되었습니다."
+                Start-Process "explorer.exe" -ArgumentList "`"$drvLetter`""
+                [System.Windows.MessageBox]::Show(
+                    "시스템 백업 이미지가 읽기 전용 드라이브($drvLetter)로 마운트되었습니다!`n`n• 필요한 파일을 복사해 꺼낸 뒤, 탐색기에서 해당 드라이브를 우클릭 > [꺼내기]로 안전하게 해제하세요.",
+                    "VHDX 읽기 전용 마운트 완료", "OK", "Information"
+                )
+            } else {
+                Write-UiLog "[안내] 이미지가 마운트되었으나 드라이브 문자가 자동 할당되지 않았습니다. 디스크 관리(diskmgmt.msc)에서 확인하세요."
+                [System.Windows.MessageBox]::Show("이미지가 마운트되었지만 드라이브 문자가 할당되지 않았습니다. [디스크 관리]에서 확인해 주세요.", "안내", "OK", "Information")
+            }
+        } catch {
+            Write-UiLog "[오류] VHDX 마운트 실패: $($_.Exception.Message)"
+            [System.Windows.MessageBox]::Show("백업 이미지 마운트 실패: $($_.Exception.Message)", "오류", "OK", "Error")
         }
     }
 })
