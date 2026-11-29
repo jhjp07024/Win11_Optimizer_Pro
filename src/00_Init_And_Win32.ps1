@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.7.1 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.7.2 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -43,7 +43,16 @@ $AppsJsonPath   = Join-Path $ScriptDir "apps.json"
 $win32Code = @"
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
+
+public class DockWindowInfo {
+    public long Hwnd;
+    public int Pid;
+    public string Title;
+    public bool IsMinimized;
+}
 
 public class DisplayHelper {
     [DllImport("user32.dll", CharSet = CharSet.Ansi)]
@@ -324,6 +333,152 @@ public class SystemToolsHelper {
             abd.lParam = (IntPtr)(enable ? 0x01 : 0x02); // ABS_AUTOHIDE : ABS_ALWAYSONTOP
             SHAppBarMessage(0x0000000A, ref abd); // ABM_SETSTATE
             return GetTaskbarAutoHide();
+        } catch {
+            return false;
+        }
+    }
+
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+    public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    public static DockWindowInfo[] GetWindowsByProcessName(string procName) {
+        List<DockWindowInfo> results = new List<DockWindowInfo>();
+        if (string.IsNullOrEmpty(procName)) return results.ToArray();
+        try {
+            string norm = procName.Trim().ToLowerInvariant();
+            if (norm.EndsWith(".exe")) norm = norm.Substring(0, norm.Length - 4);
+            bool isExplorer = (norm == "explorer");
+            bool isCalc = (norm == "calc" || norm == "calculator" || norm == "calculatorapp");
+
+            HashSet<uint> targetPids = new HashSet<uint>();
+            Process[] procs = Process.GetProcessesByName(norm);
+            for (int i = 0; i < procs.Length; i++) {
+                try { targetPids.Add((uint)procs[i].Id); } catch {}
+                try { procs[i].Dispose(); } catch {}
+            }
+            if (isCalc) {
+                Process[] afh = Process.GetProcessesByName("ApplicationFrameHost");
+                for (int i = 0; i < afh.Length; i++) {
+                    try { targetPids.Add((uint)afh[i].Id); } catch {}
+                    try { afh[i].Dispose(); } catch {}
+                }
+            }
+            if (targetPids.Count == 0) return results.ToArray();
+
+            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+                try {
+                    if (!IsWindowVisible(hWnd)) return true;
+                    uint pid = 0;
+                    GetWindowThreadProcessId(hWnd, out pid);
+                    if (!targetPids.Contains(pid)) return true;
+
+                    int len = GetWindowTextLength(hWnd);
+                    if (len <= 0) return true;
+
+                    if (GetWindow(hWnd, 4) != IntPtr.Zero) return true;
+                    int exStyle = GetWindowLong(hWnd, -20);
+                    if ((exStyle & 0x00000080) != 0 && (exStyle & 0x00040000) == 0) return true;
+
+                    StringBuilder cls = new StringBuilder(128);
+                    GetClassName(hWnd, cls, cls.Capacity);
+                    string clsName = cls.ToString();
+                    if (isExplorer) {
+                        if (clsName != "CabinetWClass" && clsName != "ExploreWClass") return true;
+                    }
+
+                    StringBuilder sb = new StringBuilder(len + 2);
+                    GetWindowText(hWnd, sb, sb.Capacity);
+                    string title = sb.ToString().Trim();
+                    if (string.IsNullOrEmpty(title)) return true;
+
+                    if (isCalc && clsName == "ApplicationFrameWindow") {
+                        string tl = title.ToLowerInvariant();
+                        if (tl.IndexOf("계산기") < 0 && tl.IndexOf("calculator") < 0) return true;
+                    }
+
+                    DockWindowInfo info = new DockWindowInfo();
+                    info.Hwnd = hWnd.ToInt64();
+                    info.Pid = (int)pid;
+                    info.Title = title;
+                    info.IsMinimized = IsIconic(hWnd);
+                    results.Add(info);
+                } catch {}
+                return true;
+            }, IntPtr.Zero);
+        } catch {}
+        return results.ToArray();
+    }
+
+    public static bool ActivateWindow(long hwndVal) {
+        try {
+            IntPtr hWnd = new IntPtr(hwndVal);
+            if (hWnd == IntPtr.Zero) return false;
+            if (IsIconic(hWnd)) {
+                ShowWindowAsync(hWnd, 9);
+            } else {
+                ShowWindowAsync(hWnd, 5);
+            }
+            IntPtr fg = GetForegroundWindow();
+            uint fgPid = 0;
+            uint fgTid = (fg != IntPtr.Zero) ? GetWindowThreadProcessId(fg, out fgPid) : 0;
+            uint curTid = GetCurrentThreadId();
+            bool attached = false;
+            if (fgTid != 0 && fgTid != curTid) {
+                attached = AttachThreadInput(curTid, fgTid, true);
+            }
+            try {
+                BringWindowToTop(hWnd);
+                SetForegroundWindow(hWnd);
+            } finally {
+                if (attached) {
+                    AttachThreadInput(curTid, fgTid, false);
+                }
+            }
+            return true;
         } catch {
             return false;
         }

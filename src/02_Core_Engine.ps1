@@ -1081,7 +1081,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.7.1.0"
+        $data["AppVersion"]     = "7.7.2.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -1755,7 +1755,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.7.1 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.7.2 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -2190,7 +2190,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.7.1.0"
+$script:AppVersion = "7.7.2.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -2995,6 +2995,235 @@ function Save-DockItems($items) {
     } catch {}
 }
 
+function Load-DockSettings {
+    $res = @{ AutoHide = $true; AutoHideDelaySec = 1.5 }
+    try {
+        $sp = Join-Path $ScriptDir "dock_settings.json"
+        if (Test-Path -LiteralPath $sp) {
+            $raw = [System.IO.File]::ReadAllText($sp, [System.Text.Encoding]::UTF8)
+            if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                $obj = $raw | ConvertFrom-Json
+                if ($null -ne $obj.AutoHide) { $res.AutoHide = [bool]$obj.AutoHide }
+                if ($null -ne $obj.AutoHideDelaySec -and [double]$obj.AutoHideDelaySec -ge 0.5 -and [double]$obj.AutoHideDelaySec -le 30.0) {
+                    $res.AutoHideDelaySec = [double]$obj.AutoHideDelaySec
+                }
+            }
+        }
+    } catch {}
+    return $res
+}
+
+function Save-DockSettings([bool]$AutoHide, [double]$DelaySec = 1.5) {
+    try {
+        $sp = Join-Path $ScriptDir "dock_settings.json"
+        $json = ([PSCustomObject]@{ AutoHide = $AutoHide; AutoHideDelaySec = $DelaySec } | ConvertTo-Json -Compress)
+        [System.IO.File]::WriteAllText($sp, $json, (New-Object System.Text.UTF8Encoding($false)))
+    } catch {}
+}
+
+function Get-DockProcessName([string]$FilePath) {
+    if ([string]::IsNullOrWhiteSpace($FilePath)) { return "" }
+    try {
+        $target = $FilePath
+        if ($target -match '\.lnk$' -and (Test-Path -LiteralPath $target)) {
+            try {
+                $ws = New-Object -ComObject WScript.Shell
+                $sc = $ws.CreateShortcut($target)
+                if (-not [string]::IsNullOrWhiteSpace($sc.TargetPath)) { $target = $sc.TargetPath }
+            } catch {}
+        }
+        if (Test-Path -LiteralPath $target -PathType Container) { return "explorer" }
+        return [System.IO.Path]::GetFileNameWithoutExtension($target)
+    } catch {
+        return ""
+    }
+}
+
+function Show-DockWindowSwitcher {
+    param($DockCtx, $AnchorBtn, $Item, $Windows)
+    if ($null -eq $DockCtx -or $null -eq $Item) { return }
+    try {
+        if ($null -ne $DockCtx.SwitcherWin) {
+            try { $DockCtx.SwitcherWin.Close() } catch {}
+            $DockCtx.SwitcherWin = $null
+        }
+    } catch {}
+
+    [xml]$swXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="창 선택"
+        SizeToContent="WidthAndHeight" MinWidth="270" MaxWidth="370"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize"
+        FontFamily="Malgun Gothic">
+    <Border Background="#F20F172A" BorderBrush="#8838BDF8" BorderThickness="1.3" CornerRadius="12" Padding="10,9" Margin="8">
+        <Border.Effect>
+            <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="4" Opacity="0.6"/>
+        </Border.Effect>
+        <StackPanel>
+            <Grid Margin="2,0,2,8">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image x:Name="ImgSwIcon" Width="18" Height="18" Margin="0,0,7,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <TextBlock x:Name="TxtSwTitle" Text="실행 중인 창" Foreground="#F8FAFC" FontSize="12.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                </StackPanel>
+                <TextBlock x:Name="TxtSwCount" Text="" HorizontalAlignment="Right" Foreground="#38BDF8" FontSize="11" FontWeight="Bold" VerticalAlignment="Center"/>
+            </Grid>
+            <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="PnlSwList"/>
+            </ScrollViewer>
+            <Border Height="1" Background="#334155" Margin="0,7,0,7"/>
+            <Button x:Name="BtnSwNewInstance" Content="＋  새 창으로 실행" Height="28"
+                    Background="#0F766E" Foreground="#F0FDFA" BorderBrush="#14B8A6" BorderThickness="1"
+                    FontSize="11.5" FontWeight="Bold" Cursor="Hand"/>
+        </StackPanel>
+    </Border>
+</Window>
+"@
+
+    $swRdr = New-Object System.Xml.XmlNodeReader $swXaml
+    $swWin = [Windows.Markup.XamlReader]::Load($swRdr)
+
+    $imgSw   = $swWin.FindName("ImgSwIcon")
+    $txtTit  = $swWin.FindName("TxtSwTitle")
+    $txtCnt  = $swWin.FindName("TxtSwCount")
+    $pnlList = $swWin.FindName("PnlSwList")
+    $btnNew  = $swWin.FindName("BtnSwNewInstance")
+
+    $txtTit.Text = [string]$Item.Name
+    $txtCnt.Text = "$($Windows.Count)개 창 실행 중"
+    $ic = Get-WpfIconFromPath $Item.Path
+    if ($null -ne $ic) {
+        $imgSw.Source = $ic
+        $imgSw.Visibility = [System.Windows.Visibility]::Visible
+    }
+
+    $wIdx = 1
+    foreach ($w in @($Windows)) {
+        $wBtn = New-Object System.Windows.Controls.Button
+        $wBtn.HorizontalContentAlignment = [System.Windows.HorizontalAlignment]::Left
+        $wBtn.Padding = New-Object System.Windows.Thickness(9, 7, 9, 7)
+        $wBtn.Margin = New-Object System.Windows.Thickness(0, 0, 0, 4)
+        $wBtn.Background = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#1E293B")))
+        $wBtn.Foreground = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#F1F5F9")))
+        $wBtn.BorderBrush = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#334155")))
+        $wBtn.BorderThickness = New-Object System.Windows.Thickness(1)
+        $wBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+        $wBtn.ToolTip = [string]$w.Title
+
+        $row = New-Object System.Windows.Controls.StackPanel
+        $row.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+
+        $dot = New-Object System.Windows.Shapes.Ellipse
+        $dot.Width = 7; $dot.Height = 7
+        $dot.Margin = New-Object System.Windows.Thickness(0, 0, 8, 0)
+        $dot.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+        $dotColor = if ($w.IsMinimized) { "#94A3B8" } else { "#34D399" }
+        $dot.Fill = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString($dotColor)))
+
+        $dispTitle = [string]$w.Title
+        if ($dispTitle.Length -gt 38) { $dispTitle = $dispTitle.Substring(0, 38) + "..." }
+        $prefix = if ($w.IsMinimized) { "[최소화] " } else { "" }
+
+        $tb = New-Object System.Windows.Controls.TextBlock
+        $tb.Text = "${wIdx}. ${prefix}${dispTitle}"
+        $tb.FontSize = 11.5
+        $tb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+        $tb.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+        $tb.MaxWidth = 300
+
+        [void]$row.Children.Add($dot)
+        [void]$row.Children.Add($tb)
+        $wBtn.Content = $row
+
+        $wBtn.Tag = @{ Hwnd = [long]$w.Hwnd; SwWin = $swWin }
+        $wBtn.Add_MouseEnter({
+            param($s, $e)
+            $s.Background = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#2B3D5B")))
+            $s.BorderBrush = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#38BDF8")))
+        })
+        $wBtn.Add_MouseLeave({
+            param($s, $e)
+            $s.Background = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#1E293B")))
+            $s.BorderBrush = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#334155")))
+        })
+        $wBtn.Add_Click({
+            param($s, $e)
+            try {
+                $t = $s.Tag
+                [void][SystemToolsHelper]::ActivateWindow($t.Hwnd)
+                if ($null -ne $t.SwWin) { $t.SwWin.Close() }
+            } catch {}
+        })
+
+        [void]$pnlList.Children.Add($wBtn)
+        $wIdx++
+    }
+
+    $btnNew.Tag = @{ Path = [string]$Item.Path; SwWin = $swWin }
+    $btnNew.Add_Click({
+        param($s, $e)
+        try {
+            $t = $s.Tag
+            if (-not [string]::IsNullOrWhiteSpace($t.Path) -and (Test-Path -LiteralPath $t.Path)) {
+                Start-Process -FilePath $t.Path -ErrorAction Stop
+            }
+            if ($null -ne $t.SwWin) { $t.SwWin.Close() }
+        } catch {}
+    })
+
+    $swWin.Tag = @{ DockCtx = $DockCtx; Anchor = $AnchorBtn }
+    $swWin.Add_KeyDown({
+        param($s, $e)
+        if ($e.Key -eq [System.Windows.Input.Key]::Escape) { $s.Close() }
+    })
+    $swWin.Add_Deactivated({
+        param($s, $e)
+        try { $s.Close() } catch {}
+    })
+    $swWin.Add_Closed({
+        param($s, $e)
+        try {
+            $dc = $s.Tag.DockCtx
+            if ($null -ne $dc) {
+                $dc.SwitcherOpen = $false
+                $dc.SwitcherWin = $null
+                $dc.LastActiveUtc = [DateTime]::UtcNow
+            }
+        } catch {}
+    })
+    $swWin.Add_ContentRendered({
+        param($s, $e)
+        try {
+            $dc = $s.Tag.DockCtx
+            $ab = $s.Tag.Anchor
+            $wa = [System.Windows.SystemParameters]::WorkArea
+            $centerX = $wa.Left + ($wa.Width / 2)
+            $topAnchor = $dc.Win.Top
+            if ($null -ne $ab -and $null -ne $dc.Win) {
+                $ptScr = $ab.PointToScreen((New-Object System.Windows.Point(($ab.ActualWidth / 2), 0)))
+                $src = [System.Windows.PresentationSource]::FromVisual($dc.Win)
+                if ($null -ne $src -and $null -ne $src.CompositionTarget) {
+                    $ptDip = $src.CompositionTarget.TransformFromDevice.Transform($ptScr)
+                    $centerX = $ptDip.X
+                    $topAnchor = $ptDip.Y
+                }
+            }
+            $left = $centerX - ($s.ActualWidth / 2)
+            $left = [Math]::Max($wa.Left + 6, [Math]::Min($wa.Right - $s.ActualWidth - 6, $left))
+            $top  = [Math]::Max($wa.Top + 6, $topAnchor - $s.ActualHeight - 10)
+            $s.Left = $left
+            $s.Top  = $top
+        } catch {}
+    })
+
+    $DockCtx.SwitcherOpen = $true
+    $DockCtx.SwitcherWin  = $swWin
+    $DockCtx.LastActiveUtc = [DateTime]::UtcNow
+    $swWin.Show()
+    try { $swWin.Activate() | Out-Null } catch {}
+}
+
 function Get-WpfIconFromPath([string]$FilePath) {
     try {
         Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
@@ -3299,7 +3528,8 @@ function Toggle-AppDockOverlay {
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" AllowDrop="True"
         FontFamily="Malgun Gothic">
-    <StackPanel x:Name="DockRootStack" Margin="14,6,14,8">
+    <Grid x:Name="DockOuterGrid">
+    <StackPanel x:Name="DockRootStack" Margin="14,6,14,8" Opacity="1">
         <StackPanel.RenderTransform>
             <TranslateTransform x:Name="DockEntryTrans" Y="0"/>
         </StackPanel.RenderTransform>
@@ -3377,6 +3607,14 @@ function Toggle-AppDockOverlay {
             </StackPanel>
         </Border>
     </StackPanel>
+    <!-- 자동 숨김 상태에서 마우스오버 시 독을 다시 띄우는 최하단 감지 바 -->
+    <Border x:Name="DockHotZone" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+            Width="340" Height="10" Background="#01000000" Visibility="Collapsed" Cursor="Hand"
+            ToolTip="마우스를 올리면 앱 독이 다시 나타납니다">
+        <Border Width="76" Height="3.5" VerticalAlignment="Bottom" Margin="0,0,0,1"
+                CornerRadius="2" Background="#8838BDF8"/>
+    </Border>
+    </Grid>
 </Window>
 "@
 
@@ -3389,8 +3627,11 @@ function Toggle-AppDockOverlay {
             [void]$dockItems.Add([PSCustomObject]@{ Name = [string]$di.Name; Path = [string]$di.Path })
         }
     }
+    $dockCfg = Load-DockSettings
     $dCtx = @{
         Win        = $dWin
+        RootStack  = $dWin.FindName("DockRootStack")
+        HotZone    = $dWin.FindName("DockHotZone")
         Capsule    = $dWin.FindName("DockGlassCapsule")
         HoverPill  = $dWin.FindName("BdrDockHoverPill")
         HoverName  = $dWin.FindName("TxtDockHoverName")
@@ -3414,6 +3655,17 @@ function Toggle-AppDockOverlay {
         SyncHash   = $SyncHash
         ScriptDir  = $ScriptDir
         ModalMode  = [bool]$ModalMode
+        AutoHide         = [bool]$dockCfg.AutoHide
+        AutoHideDelaySec = [double]$dockCfg.AutoHideDelaySec
+        IsHidden         = $false
+        MenuOpen         = $false
+        SwitcherOpen     = $false
+        SwitcherWin      = $null
+        DialogOpen       = $false
+        IsDragging       = $false
+        LastActiveUtc    = [DateTime]::UtcNow
+        TimerTick        = 0
+        IdleTimer        = $null
     }
     $dWin.Tag = $dCtx
 
@@ -3517,10 +3769,19 @@ function Toggle-AppDockOverlay {
     $buildDockMenuFn = {
         param($c, $targetItem, [int]$targetIdx)
         $cm = New-Object System.Windows.Controls.ContextMenu
+        $cm.Tag = $c
+        $cm.Add_Opened({
+            param($s, $e)
+            if ($null -ne $s.Tag) { $s.Tag.MenuOpen = $true; $s.Tag.LastActiveUtc = [DateTime]::UtcNow }
+        })
+        $cm.Add_Closed({
+            param($s, $e)
+            if ($null -ne $s.Tag) { $s.Tag.MenuOpen = $false; $s.Tag.LastActiveUtc = [DateTime]::UtcNow }
+        })
 
         if ($null -ne $targetItem) {
             $miRun = New-Object System.Windows.Controls.MenuItem
-            $miRun.Header = "▶  '$($targetItem.Name)' 실행"
+            $miRun.Header = "▶  '$($targetItem.Name)' 새 창으로 실행"
             $miRun.FontWeight = [System.Windows.FontWeights]::Bold
             $miRun.Tag = @{ Item = $targetItem }
             $miRun.Add_Click({
@@ -3587,9 +3848,33 @@ function Toggle-AppDockOverlay {
         $miAdd.Tag = $c
         $miAdd.Add_Click({
             param($s, $e)
-            Show-DockAppPicker -DockCtx $s.Tag
+            $ctxRef = $s.Tag
+            if ($null -ne $ctxRef) { $ctxRef.DialogOpen = $true }
+            try { Show-DockAppPicker -DockCtx $ctxRef } finally {
+                if ($null -ne $ctxRef) { $ctxRef.DialogOpen = $false; $ctxRef.LastActiveUtc = [DateTime]::UtcNow }
+            }
         })
         [void]$cm.Items.Add($miAdd)
+
+        $miAutoHide = New-Object System.Windows.Controls.MenuItem
+        $miAutoHide.Header = if ($c.AutoHide) { "✓  앱 독 자동 숨김 ($($c.AutoHideDelaySec)초 후 숨김 / 마우스오버): ON" } else { "👁  앱 독 자동 숨김 ($($c.AutoHideDelaySec)초 후 숨김 / 마우스오버): OFF" }
+        $miAutoHide.Tag = $c
+        $miAutoHide.Add_Click({
+            param($s, $e)
+            $ctxRef = $s.Tag
+            if ($null -ne $ctxRef) {
+                $ctxRef.AutoHide = (-not $ctxRef.AutoHide)
+                Save-DockSettings $ctxRef.AutoHide $ctxRef.AutoHideDelaySec
+                $ctxRef.LastActiveUtc = [DateTime]::UtcNow
+                if (-not $ctxRef.AutoHide -and $ctxRef.IsHidden -and $null -ne $ctxRef.ShowDockFn) {
+                    & $ctxRef.ShowDockFn $ctxRef
+                }
+                if (-not $ctxRef.ModalMode) {
+                    Write-UiLog "[앱 독] 앱 독 자동 숨김 -> $(if ($ctxRef.AutoHide) { "ON ($($ctxRef.AutoHideDelaySec)초 후 숨김 · 마우스오버 복귀)" } else { 'OFF (항상 표시)' })"
+                }
+            }
+        })
+        [void]$cm.Items.Add($miAutoHide)
 
         $isTbHide = $false
         try { $isTbHide = [SystemToolsHelper]::GetTaskbarAutoHide() } catch {}
@@ -3694,10 +3979,87 @@ function Toggle-AppDockOverlay {
         try {
             $wa = [System.Windows.SystemParameters]::WorkArea
             $w.Left = $wa.Left + [Math]::Max(0, [Math]::Floor(($wa.Width - $w.ActualWidth) / 2))
-            $w.Top  = [Math]::Max($wa.Top, $wa.Bottom - $w.ActualHeight - 2)
+            $w.Top  = [Math]::Max($wa.Top, $wa.Bottom - $w.ActualHeight)
         } catch {}
     }
     $dCtx.RecenterFn = $recenterDock
+
+    # 앱 독 자동 숨김 / 마우스오버 복귀 애니메이션
+    $showDockFn = {
+        param($c)
+        if ($null -eq $c) { return }
+        $c.LastActiveUtc = [DateTime]::UtcNow
+        if (-not $c.IsHidden) { return }
+        $c.IsHidden = $false
+        try {
+            if ($null -ne $c.HotZone)   { $c.HotZone.Visibility = [System.Windows.Visibility]::Collapsed }
+            if ($null -ne $c.RootStack) { $c.RootStack.IsHitTestVisible = $true }
+            $dur  = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(180))
+            $ease = New-Object System.Windows.Media.Animation.CubicEase
+            $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
+            $aOp = New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)
+            $aUp = New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, $dur)
+            $aUp.EasingFunction = $ease
+            if ($null -ne $c.RootStack)  { $c.RootStack.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $aOp) }
+            if ($null -ne $c.EntryTrans) { $c.EntryTrans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $aUp) }
+        } catch {}
+    }
+    $hideDockFn = {
+        param($c)
+        if ($null -eq $c -or $c.IsHidden -or (-not $c.AutoHide)) { return }
+        $c.IsHidden = $true
+        try {
+            if ($null -ne $c.HoverPill) { $c.HoverPill.Opacity = 0.0 }
+            if ($null -ne $c.RootStack) { $c.RootStack.IsHitTestVisible = $false }
+            if ($null -ne $c.HotZone)   { $c.HotZone.Visibility = [System.Windows.Visibility]::Visible }
+            $dur  = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(160))
+            $ease = New-Object System.Windows.Media.Animation.CubicEase
+            $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseIn
+            $aOp = New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, $dur)
+            $aDn = New-Object System.Windows.Media.Animation.DoubleAnimation(88.0, $dur)
+            $aDn.EasingFunction = $ease
+            if ($null -ne $c.RootStack)  { $c.RootStack.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $aOp) }
+            if ($null -ne $c.EntryTrans) { $c.EntryTrans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $aDn) }
+        } catch {}
+    }
+    $refreshRunningDotsFn = {
+        param($c)
+        if ($null -eq $c -or $null -eq $c.SlotRefs) { return }
+        try {
+            foreach ($slot in $c.SlotRefs) {
+                $pn = [string]$slot.ProcName
+                $cnt = 0
+                if (-not [string]::IsNullOrWhiteSpace($pn)) {
+                    $cnt = @([SystemToolsHelper]::GetWindowsByProcessName($pn)).Count
+                }
+                $slot.WinCount = $cnt
+                if ($cnt -ge 2) {
+                    $slot.Dot.Width = 12
+                    $slot.Dot.Height = 5
+                    $slot.Dot.Fill = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#34D399")))
+                    $slot.Dot.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
+                    $slot.Dot.Opacity = 1.0
+                } elseif ($cnt -eq 1) {
+                    $slot.Dot.Width = 6
+                    $slot.Dot.Height = 6
+                    $slot.Dot.Fill = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#38BDF8")))
+                    $slot.Dot.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
+                    $slot.Dot.Opacity = 0.95
+                } else {
+                    $slot.Dot.Width = 5
+                    $slot.Dot.Height = 5
+                    $slot.Dot.Fill = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#38BDF8")))
+                    if (-not $slot.IsHovered) {
+                        $slot.Dot.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
+                        $slot.Dot.Opacity = 0.0
+                    }
+                }
+            }
+        } catch {}
+    }
+    $dCtx.ShowDockFn    = $showDockFn
+    $dCtx.HideDockFn    = $hideDockFn
+    $dCtx.RefreshDotsFn = $refreshRunningDotsFn
 
     # macOS 파도(Wave) 확대 애니메이션 함수 (중심 아이콘 1.42x, 좌우 인접 아이콘 1.18x, 나머지 1.0x)
     $animateWaveFn = {
@@ -3710,9 +4072,10 @@ function Toggle-AppDockOverlay {
         for ($i = 0; $i -lt $c.SlotRefs.Count; $i++) {
             $slot = $c.SlotRefs[$i]
             $dist = if ($hoverIdx -lt 0) { 99 } else { [Math]::Abs($i - $hoverIdx) }
+            $slot.IsHovered = ($dist -eq 0)
             $tScale = if ($dist -eq 0) { 1.42 } elseif ($dist -eq 1) { 1.18 } else { 1.0 }
             $tY     = if ($dist -eq 0) { -12.0 } elseif ($dist -eq 1) { -5.0 } else { 0.0 }
-            $dotOp  = if ($dist -eq 0) { 1.0 } else { 0.0 }
+            $dotOp  = if ($dist -eq 0 -or $slot.WinCount -gt 0) { 1.0 } else { 0.0 }
 
             $aSx = New-Object System.Windows.Media.Animation.DoubleAnimation($tScale, $dur)
             $aSy = New-Object System.Windows.Media.Animation.DoubleAnimation($tScale, $dur)
@@ -3727,7 +4090,8 @@ function Toggle-AppDockOverlay {
         }
 
         if ($hoverIdx -ge 0 -and $hoverIdx -lt $c.SlotRefs.Count) {
-            $c.HoverName.Text = $c.SlotRefs[$hoverIdx].Item.Name
+            $hSlot = $c.SlotRefs[$hoverIdx]
+            $c.HoverName.Text = if ($hSlot.WinCount -ge 2) { "$($hSlot.Item.Name) ($($hSlot.WinCount)개 창)" } elseif ($hSlot.WinCount -eq 1) { "$($hSlot.Item.Name) (실행 중)" } else { $hSlot.Item.Name }
             $aPill = New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, (New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(140))))
             $c.HoverPill.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $aPill)
         } else {
@@ -3756,7 +4120,7 @@ function Toggle-AppDockOverlay {
             $btn.Background = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#28FFFFFF")))
             $btn.BorderBrush = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#4494A3B8")))
             $btn.BorderThickness = New-Object System.Windows.Thickness(1)
-            $btn.ToolTip = "$($item.Name)`n$($item.Path)`n(좌클릭: 실행 / 드래그: 순서 변경 / 우클릭: 독 메뉴)"
+            $btn.ToolTip = "$($item.Name)`n$($item.Path)`n(좌클릭: 실행/창 전환 · Shift+클릭: 새 창 · 드래그: 순서 변경 · 우클릭: 독 메뉴)"
             $btn.Cursor = [System.Windows.Input.Cursors]::Hand
             $btn.AllowDrop = $true
 
@@ -3792,7 +4156,7 @@ function Toggle-AppDockOverlay {
             $dot.Margin = New-Object System.Windows.Thickness(0, 4, 0, 0)
             $dot.Opacity = 0
 
-            $slotObj = @{ Ctx = $c; Item = $item; Index = $curIdx; Scale = $sc; Trans = $tr; Dot = $dot; DragStart = $null }
+            $slotObj = @{ Ctx = $c; Item = $item; Index = $curIdx; Scale = $sc; Trans = $tr; Dot = $dot; DragStart = $null; ProcName = (Get-DockProcessName $item.Path); WinCount = 0; IsHovered = $false }
             [void]$c.SlotRefs.Add($slotObj)
             $btn.Tag = $slotObj
 
@@ -3854,7 +4218,25 @@ function Toggle-AppDockOverlay {
                 param($s, $e)
                 try {
                     $t = $s.Tag
-                    # macOS 클릭 바운스 애니메이션
+                    $t.Ctx.LastActiveUtc = [DateTime]::UtcNow
+                    $p = [string]$t.Item.Path
+                    $shiftHeld = (([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Shift) -ne 0)
+
+                    if (-not $shiftHeld -and (-not [string]::IsNullOrWhiteSpace($t.ProcName))) {
+                        $openWins = @([SystemToolsHelper]::GetWindowsByProcessName($t.ProcName))
+                        if ($openWins.Count -ge 2) {
+                            Show-DockWindowSwitcher -DockCtx $t.Ctx -AnchorBtn $s -Item $t.Item -Windows $openWins
+                            return
+                        } elseif ($openWins.Count -eq 1) {
+                            $miniBounce = New-Object System.Windows.Media.Animation.DoubleAnimation(-12.0, (New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(110))))
+                            $miniBounce.AutoReverse = $true
+                            $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $miniBounce)
+                            [void][SystemToolsHelper]::ActivateWindow($openWins[0].Hwnd)
+                            return
+                        }
+                    }
+
+                    # macOS 클릭 바운스 애니메이션 (새 창 실행)
                     $bounce = New-Object System.Windows.Media.Animation.DoubleAnimation(-22.0, (New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(160))))
                     $bounce.AutoReverse = $true
                     $bounce.RepeatBehavior = New-Object System.Windows.Media.Animation.RepeatBehavior(1.5)
@@ -3863,7 +4245,6 @@ function Toggle-AppDockOverlay {
                     $bounce.EasingFunction = $be
                     $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $bounce)
 
-                    $p = [string]$t.Item.Path
                     if (-not [string]::IsNullOrWhiteSpace($p) -and (Test-Path -LiteralPath $p)) {
                         Start-Process -FilePath $p -ErrorAction Stop
                     } else {
@@ -3895,14 +4276,67 @@ function Toggle-AppDockOverlay {
         try {
             $c.Win.UpdateLayout()
             & $c.RecenterFn $c.Win
+            if ($null -ne $c.RefreshDotsFn) { & $c.RefreshDotsFn $c }
         } catch {}
     }
     $dCtx.RenderFn = $renderDock
+
+    # 자동 숨김 마우스오버 복귀 및 활동 감지 핸들러
+    if ($null -ne $dCtx.HotZone) {
+        $dCtx.HotZone.Tag = $dCtx
+        $dCtx.HotZone.Add_MouseEnter({
+            param($s, $e)
+            $c = $s.Tag
+            if ($null -ne $c -and $null -ne $c.ShowDockFn) { & $c.ShowDockFn $c }
+        })
+    }
+    $dWin.Add_MouseEnter({
+        param($s, $e)
+        $c = $s.Tag
+        if ($null -ne $c) {
+            $c.LastActiveUtc = [DateTime]::UtcNow
+            if ($c.IsHidden -and $null -ne $c.ShowDockFn) { & $c.ShowDockFn $c }
+        }
+    })
+    $dWin.Add_MouseMove({
+        param($s, $e)
+        $c = $s.Tag
+        if ($null -ne $c) { $c.LastActiveUtc = [DateTime]::UtcNow }
+    })
+
+    # 자동 숨김 + 실행 중 창 상태 표시 통합 타이머 (250ms)
+    $dockIdleTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $dockIdleTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+    $dockIdleTimer.Tag = $dCtx
+    $dCtx.IdleTimer = $dockIdleTimer
+    $dockIdleTimer.Add_Tick({
+        param($s, $e)
+        $c = $s.Tag
+        if ($null -eq $c) { return }
+        try {
+            $c.TimerTick = ($c.TimerTick + 1) % 8
+            if ($c.TimerTick -eq 0 -and (-not $c.IsHidden) -and $null -ne $c.RefreshDotsFn) {
+                & $c.RefreshDotsFn $c
+            }
+            if ($c.AutoHide -and (-not $c.IsHidden)) {
+                if ($c.Win.IsMouseOver -or $c.MenuOpen -or $c.SwitcherOpen -or $c.DialogOpen -or $c.IsDragging) {
+                    $c.LastActiveUtc = [DateTime]::UtcNow
+                } elseif (([DateTime]::UtcNow - $c.LastActiveUtc).TotalSeconds -ge $c.AutoHideDelaySec) {
+                    if ($null -ne $c.HideDockFn) { & $c.HideDockFn $c }
+                }
+            }
+        } catch {}
+    })
 
     # 드래그 앤 드롭 시각 피드백 + 자동 등록
     $dWin.Add_DragEnter({
         param($s, $e)
         $c = $s.Tag
+        if ($null -ne $c) {
+            $c.IsDragging = $true
+            $c.LastActiveUtc = [DateTime]::UtcNow
+            if ($c.IsHidden -and $null -ne $c.ShowDockFn) { & $c.ShowDockFn $c }
+        }
         if ($null -ne $c -and $null -ne $c.Capsule) {
             $c.Capsule.BorderBrush = (New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString("#FF38BDF8")))
             $c.HoverName.Text = "여기에 놓아 독에 추가하세요!"
@@ -3912,12 +4346,18 @@ function Toggle-AppDockOverlay {
     $dWin.Add_DragLeave({
         param($s, $e)
         $c = $s.Tag
-        if ($null -ne $c) { $c.HoverPill.Opacity = 0.0 }
+        if ($null -ne $c) {
+            $c.IsDragging = $false
+            $c.LastActiveUtc = [DateTime]::UtcNow
+            $c.HoverPill.Opacity = 0.0
+        }
     })
     $dWin.Add_Drop({
         param($s, $e)
         try {
             $c = $s.Tag
+            $c.IsDragging = $false
+            $c.LastActiveUtc = [DateTime]::UtcNow
             $c.HoverPill.Opacity = 0.0
             if ($e.Data.GetDataPresent([System.Windows.DataFormats]::FileDrop)) {
                 $dropped = @($e.Data.GetData([System.Windows.DataFormats]::FileDrop))
@@ -3948,6 +4388,10 @@ function Toggle-AppDockOverlay {
     $dWin.Add_Closed({
         param($s, $e)
         $c = $s.Tag
+        if ($null -ne $c) {
+            try { if ($null -ne $c.IdleTimer) { $c.IdleTimer.Stop() } } catch {}
+            try { if ($null -ne $c.SwitcherWin) { $c.SwitcherWin.Close() } } catch {}
+        }
         if ($null -ne $c -and $null -ne $c.SyncHash) {
             $c.SyncHash.DockWindow = $null
             if ($null -ne $c.SyncHash.BtnToggleDock -and (-not $c.SyncHash.MainWindowClosed)) { $c.SyncHash.BtnToggleDock.Content = "앱 독" }
@@ -3979,6 +4423,10 @@ function Toggle-AppDockOverlay {
             $s.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $aOp)
             if ($null -ne $c -and $null -ne $c.EntryTrans) {
                 $c.EntryTrans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $aUp)
+            }
+            if ($null -ne $c) {
+                $c.LastActiveUtc = [DateTime]::UtcNow
+                if ($null -ne $c.IdleTimer) { $c.IdleTimer.Start() }
             }
         } catch {
             $s.Opacity = 1.0
