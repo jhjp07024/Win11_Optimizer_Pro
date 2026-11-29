@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.7.2 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.8 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -217,6 +217,41 @@ public class SystemToolsHelper {
         public uint dwHighDateTime;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PERFORMANCE_INFORMATION {
+        public uint cb;
+        public IntPtr CommitTotal;
+        public IntPtr CommitLimit;
+        public IntPtr CommitPeak;
+        public IntPtr PhysicalTotal;
+        public IntPtr PhysicalAvailable;
+        public IntPtr SystemCache;
+        public IntPtr KernelTotal;
+        public IntPtr KernelPaged;
+        public IntPtr KernelNonpaged;
+        public IntPtr PageSize;
+        public uint HandleCount;
+        public uint ProcessCount;
+        public uint ThreadCount;
+    }
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    public static extern bool GetPerformanceInfo(out PERFORMANCE_INFORMATION pPerformanceInformation, uint cb);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    public static extern bool DeleteObject(IntPtr hObject);
+
+    public static int GetProcessCount() {
+        try {
+            PERFORMANCE_INFORMATION pi = new PERFORMANCE_INFORMATION();
+            pi.cb = (uint)Marshal.SizeOf(typeof(PERFORMANCE_INFORMATION));
+            if (GetPerformanceInfo(out pi, pi.cb)) {
+                return (int)pi.ProcessCount;
+            }
+        } catch {}
+        return 0;
+    }
+
     [return: MarshalAs(UnmanagedType.Bool)]
     [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     public static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
@@ -394,16 +429,16 @@ public class SystemToolsHelper {
             bool isExplorer = (norm == "explorer");
             bool isCalc = (norm == "calc" || norm == "calculator" || norm == "calculatorapp");
 
-            HashSet<uint> targetPids = new HashSet<uint>();
+            Dictionary<uint, bool> targetPids = new Dictionary<uint, bool>();
             Process[] procs = Process.GetProcessesByName(norm);
             for (int i = 0; i < procs.Length; i++) {
-                try { targetPids.Add((uint)procs[i].Id); } catch {}
+                try { targetPids[(uint)procs[i].Id] = true; } catch {}
                 try { procs[i].Dispose(); } catch {}
             }
             if (isCalc) {
                 Process[] afh = Process.GetProcessesByName("ApplicationFrameHost");
                 for (int i = 0; i < afh.Length; i++) {
-                    try { targetPids.Add((uint)afh[i].Id); } catch {}
+                    try { targetPids[(uint)afh[i].Id] = true; } catch {}
                     try { afh[i].Dispose(); } catch {}
                 }
             }
@@ -414,7 +449,7 @@ public class SystemToolsHelper {
                     if (!IsWindowVisible(hWnd)) return true;
                     uint pid = 0;
                     GetWindowThreadProcessId(hWnd, out pid);
-                    if (!targetPids.Contains(pid)) return true;
+                    if (!targetPids.ContainsKey(pid)) return true;
 
                     int len = GetWindowTextLength(hWnd);
                     if (len <= 0) return true;

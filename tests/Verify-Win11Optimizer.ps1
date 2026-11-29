@@ -950,7 +950,7 @@ try {
 
             $verParam = $astInfo.Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' } | Select-Object -First 1
             Assert-NotNull $verParam 'build.ps1 missing $Version parameter'
-            Assert-Equal $verParam.DefaultValue.Value '7.1.0.0' 'build.ps1 default -Version is not 7.1.0.0'
+            Assert-True ($verParam.DefaultValue.Value -match '^\d+\.\d+\.\d+\.\d+$') ("build.ps1 default -Version is not a 4-part version: {0}" -f $verParam.DefaultValue.Value)
 
             Assert-True ($bText -match 'build\.ps1' -or $bText -match 'PSCommandPath') 'build.ps1 does not self-check BOM/AST'
             Assert-True ($bText -match [regex]::Escape('\w+Xaml')) 'build.ps1 XAML regex does not generalize to \[xml\]$\w+Xaml'
@@ -1018,7 +1018,7 @@ try {
             Assert-True ($missing.Count -eq 0) ("Get-Ctrl references missing in 01_MainWindow.xaml: {0}" -f ($missing -join ', '))
         }
 
-        Invoke-TestCase -Id 'T1-F1-07' -TierNum 1 -Area 'F1' -Name 'JSON validity & 7.1.0.0 version sync across 8 files' -Body {
+        Invoke-TestCase -Id 'T1-F1-07' -TierNum 1 -Area 'F1' -Name 'JSON validity & dynamic version sync across core files' -Body {
             $appsRaw = Get-Content -Path (Join-Path $WorkspaceRoot 'apps.json') -Raw -Encoding UTF8 | ConvertFrom-Json
             Assert-True (@($appsRaw).Count -ge 1) 'apps.json must contain >= 1 item'
             foreach ($a in $appsRaw) {
@@ -1029,15 +1029,22 @@ try {
             Assert-NotNull $cfgRaw 'optimizer_config.json parsed as null'
             Assert-True ($null -ne $cfgRaw.PSObject.Properties['AppTheme']) 'optimizer_config.json missing AppTheme key'
 
+            $bTxt = [System.IO.File]::ReadAllText((Join-Path $WorkspaceRoot 'build.ps1'), [System.Text.Encoding]::UTF8)
+            $mVer = [regex]::Match($bTxt, '\$Version\s*=\s*"(\d+\.\d+\.\d+\.\d+)"')
+            Assert-True $mVer.Success 'Cannot extract default $Version from build.ps1'
+            $curVer = $mVer.Groups[1].Value
+            $verParts = $curVer.Split('.')
+            $majMin = "$($verParts[0]).$($verParts[1])"
+            $curEsc = [regex]::Escape($curVer)
+            $mmEsc  = [regex]::Escape("v$majMin")
+
             $targets = @(
-                @{ Rel = 'SPEC.md'; Require = '7\.1\.0\.0|v7\.1'; Forbid = '7\.0\.0\.0|v7\.0' },
-                @{ Rel = 'GEMINI.md'; Require = '7\.1\.0\.0'; Forbid = '7\.0\.0\.0' },
-                @{ Rel = 'build.ps1'; Require = '7\.1\.0\.0'; Forbid = '7\.0\.0\.0' },
-                @{ Rel = 'src\00_Init_And_Win32.ps1'; Require = 'v7\.1'; Forbid = 'v7\.0' },
-                @{ Rel = 'src\01_MainWindow.xaml'; Require = 'v7\.1'; Forbid = 'v7\.0' },
-                @{ Rel = 'src\02_Core_Engine.ps1'; Require = 'v7\.1'; Forbid = 'v7\.0' },
-                @{ Rel = 'src\06_Tab4_Maintenance.ps1'; Require = 'v7\.1'; Forbid = 'v6\.0|v7\.0' },
-                @{ Rel = 'src\07_Tab5_BackupUtils.ps1'; Require = 'v7\.1'; Forbid = 'v7\.0' }
+                @{ Rel = 'SPEC.md'; Require = "$curEsc|$mmEsc"; Forbid = '7\.0\.0\.0|v7\.0' },
+                @{ Rel = 'GEMINI.md'; Require = $curEsc; Forbid = '7\.0\.0\.0' },
+                @{ Rel = 'build.ps1'; Require = $curEsc; Forbid = '7\.0\.0\.0' },
+                @{ Rel = 'src\00_Init_And_Win32.ps1'; Require = $mmEsc; Forbid = 'v7\.0' },
+                @{ Rel = 'src\01_MainWindow.xaml'; Require = $curEsc; Forbid = 'v7\.0' },
+                @{ Rel = 'src\02_Core_Engine.ps1'; Require = $curEsc; Forbid = 'v7\.0' }
             )
             $drift = @()
             foreach ($t in $targets) {
@@ -1047,6 +1054,32 @@ try {
                 if ($txt -match $t.Forbid) { $drift += ("{0} has stale {1}" -f $t.Rel, $t.Forbid) }
             }
             Assert-True ($drift.Count -eq 0) ("Version sync drift: {0}" -f ($drift -join '; '))
+        }
+
+        Invoke-TestCase -Id 'T1-F9-01' -TierNum 1 -Area 'F9' -Name '08_Desktop_Widgets.ps1 modularity, BOM, AST & resource-safety contract' -Body {
+            $wPath = Join-Path $WorkspaceRoot 'src\08_Desktop_Widgets.ps1'
+            Assert-True (Test-Path $wPath) 'src\08_Desktop_Widgets.ps1 not found'
+            $bytes = [System.IO.File]::ReadAllBytes($wPath)
+            Assert-True ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) '08_Desktop_Widgets.ps1 missing UTF-8 BOM'
+            $astInfo = Test-Ps51Ast $wPath
+            Assert-Equal $astInfo.Errors.Count 0 '08_Desktop_Widgets.ps1 has PS 5.1 AST errors'
+            $wTxt = [System.IO.File]::ReadAllText($wPath, [System.Text.Encoding]::UTF8)
+            foreach ($sym in @('Toggle-SystemHudOverlay', 'Toggle-AppDockOverlay', 'Show-DockWindowSwitcher', 'Load-DockSettings', 'Save-DockSettings', 'Get-FrozenBrush', 'Open-MainWindowOrRelaunch', 'GetProcessCount', 'DeleteObject', 'ReleaseComObject')) {
+                Assert-True ($wTxt -match [regex]::Escape($sym)) ("08_Desktop_Widgets.ps1 missing expected symbol: {0}" -f $sym)
+            }
+        }
+
+        Invoke-TestCase -Id 'T1-F9-02' -TierNum 1 -Area 'F9' -Name 'SystemToolsHelper Win32 extensions & Get-FrozenBrush cache' -Body {
+            Ensure-Harness
+            $pc = [SystemToolsHelper]::GetProcessCount()
+            Assert-True ($pc -ge 0) ("GetProcessCount returned negative: {0}" -f $pc)
+            $noneWins = @([SystemToolsHelper]::GetWindowsByProcessName('__nonexistent_proc_xyz_999__'))
+            Assert-Equal $noneWins.Count 0 'Nonexistent process should return 0 windows'
+            $b1 = Get-FrozenBrush '#38BDF8'
+            $b2 = Get-FrozenBrush '#38bdf8'
+            Assert-NotNull $b1 'Get-FrozenBrush returned null'
+            Assert-True $b1.IsFrozen 'Get-FrozenBrush result is not frozen'
+            Assert-True ([object]::ReferenceEquals($b1, $b2)) 'Get-FrozenBrush did not return cached instance'
         }
 
         # --- F2 (7 tests) ---
@@ -1204,7 +1237,7 @@ try {
             Assert-True (Test-Path $tmpProf) 'Exported profile file missing'
             $p = Get-Content -Path $tmpProf -Raw -Encoding UTF8 | ConvertFrom-Json
             Assert-Equal $p.ProfileVersion '7.1' 'ProfileVersion mismatch'
-            Assert-Equal $p.AppVersion '7.1.0.0' 'AppVersion mismatch'
+            Assert-Equal $p.AppVersion $script:AppVersion 'AppVersion mismatch'
             Assert-True (-not [string]::IsNullOrWhiteSpace($p.ExportedAt)) 'ExportedAt missing'
             Assert-Equal $p.AppTheme 'Dark' 'AppTheme mismatch'
             Assert-Equal ([int]$p.ScaleIndex) 2 'ScaleIndex mismatch'

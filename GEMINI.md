@@ -24,8 +24,9 @@
 | `src/04_Tab2_DriversApps.ps1` | 탭 2 — 하드웨어 감지, 드라이버, AMD 60fps, `apps.json` & 비동기 설치 스캔 | `maint-utils-engineer` |
 | `src/05_Tab3_SecurityRestore.ps1` | 탭 3 — Windows Defender 제어 및 전체 대칭 원상복구 | `system-opt-engineer` |
 | `src/06_Tab4_Maintenance.ps1` | 탭 4 — 정밀 캐시 클리너, DISM/SFC/winget, 시작프로그램, PC 건강 진단 | `maint-utils-engineer` |
-| `src/07_Tab5_BackupUtils.ps1` | 탭 5 — 백업/마이그레이션, 라이선스/HTML 리포트, RAM/프로세스/대용량/DNS, 고급 편의/예약 | `maint-utils-engineer` |
-| `src/99_Launch.ps1` | GUI 창 실행 (`$window.ShowDialog()`) | `ui-xaml-specialist` |
+| `src/07_Tab5_BackupUtils.ps1` | 탭 5 — 백업/마이그레이션, 시스템 이미지, 라이선스/HTML 리포트, RAM/프로세스/대용량/DNS, 고급 편의/예약 | `maint-utils-engineer` |
+| `src/08_Desktop_Widgets.ps1` | 데스크톱 위젯 — 실시간 HUD 모니터(시계·스파크라인), macOS 앱 독(다중 창 스위처·자동 숨김) | `ui-xaml-specialist` |
+| `src/99_Launch.ps1` | GUI 창 실행 (`Show()` + `Dispatcher.Run()`, `-HudOnly`/`-DockOnly` 단독 실행) | `ui-xaml-specialist` |
 | `build.ps1` | 모듈 번들링 + UTF-8 BOM/구문/XAML/C# 검증 + `ps2exe` 빌드 | `build-qa-verifier` |
 
 - 복합 작업(여러 탭/UI+백엔드 동시 수정) 시 각 영역에 맞는 `.agents/agents/` 전담 에이전트에게 역할을 분담하고, 마지막에 `build-qa-verifier`(또는 `build-and-verify` 스킬)로 통합 검증 및 빌드를 수행한다.
@@ -46,7 +47,7 @@
   ```
 - **단일 실행 파일 빌드 (`Win11_Optimizer_Pro.exe`):**
   ```powershell
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version "7.1.0.0"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version "7.8.0.0"
   ```
 - 내부 `ps2exe` 필수 옵션(`-noConsole -STA -requireAdmin -x64 -iconFile ".\optimizer.ico"`)을 임의로 제거하지 않는다.
 - 버전 번호 변경 시 `SPEC.md`, `GEMINI.md`, `src/00_Init_And_Win32.ps1`, `src/01_MainWindow.xaml`, `src/02_Core_Engine.ps1`, `build.ps1`의 기본 버전을 일관되게 맞춘다.

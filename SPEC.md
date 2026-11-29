@@ -3,34 +3,37 @@
 ## 1. 기술 스택 · 모듈 구조 및 빌드 환경
 - **언어 및 프레임워크:** PowerShell 5.1+, WPF (XAML UI), 인라인 C# (`Add-Type` P/Invoke Win32 API)
 - **모듈형 소스 구조 (`src/`):**
-  - `src/00_Init_And_Win32.ps1` (초기화 · Win32 `DisplayHelper`/`SystemToolsHelper`)
-  - `src/01_MainWindow.xaml` (5개 탭 순수 WPF XAML)
-  - `src/02_Core_Engine.ps1` (바인딩 · 비동기 Runspace · 로그 · 설정 · 실시간 모니터 · 상태 배지)
+  - `src/00_Init_And_Win32.ps1` (초기화 · Win32 `DisplayHelper`/`SystemToolsHelper` · 창 열거/전환 · 작업표시줄 자동숨김 · `GetPerformanceInfo`)
+  - `src/01_MainWindow.xaml` (간편/전문가 모드 + 5개 탭 순수 WPF XAML)
+  - `src/02_Core_Engine.ps1` (바인딩 · 비동기 Runspace · 로그 · 설정 · 실시간 모니터 · 상태 배지 · GitHub 자동 업데이터 · 공통 UI 헬퍼)
   - `src/03_Tab1_SystemOpt.ps1` ~ `src/07_Tab5_BackupUtils.ps1` (탭 1~5 기능별 구현)
-  - `src/99_Launch.ps1` (GUI 실행)
+  - `src/08_Desktop_Widgets.ps1` (반투명 실시간 HUD 모니터 + 초 단위 시계 + 네트워크 스파크라인 · macOS 스타일 앱 독 + 다중 창 스위처 + 자동 숨김)
+  - `src/99_Launch.ps1` (GUI 실행 · `-HudOnly`/`-DockOnly` 단독 실행 · 시스템 트레이 및 무깜빡임 위젯 유지)
 - **전담 에이전트 & 스킬 (`.agents/`):**
   - `ui-xaml-specialist`, `system-opt-engineer`, `maint-utils-engineer`, `build-qa-verifier`
   - `build-and-verify` 스킬
 - **번들링 · 검증 · 배포 (`build.ps1` + `ps2exe`):**
-  - `build.ps1`이 `src/`를 단일 **UTF-8 with BOM** `Win11_Optimizer_GUI.ps1`로 병합·검증 후 `ps2exe`로 단일 관리자 권한 `.exe` 컴파일
+  - `build.ps1`이 `src/`를 단일 **UTF-8 with BOM** `Win11_Optimizer_GUI.ps1`로 병합·검증 후 `ps2exe`로 단일 관리자 권한 `.exe` 컴파일 및 GitHub Release 자동 배포(`-PublishRelease`)
   ```powershell
   # 번들링 + 전체 검증만 수행
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -SkipExe
 
   # 번들링 + 검증 + 단일 실행 파일(Win11_Optimizer_Pro.exe) 빌드
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version "7.1.0.0"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version "7.8.0.0"
   ```
 
-## 2. v7.1 탭 구성 및 전체 기능 명세
+## 2. v7.8 탭 구성 및 전체 기능 명세
 
-### 공통 UX 및 실시간 모니터링
-- **앱 자체 다크/라이트 UI 테마 전환 & 커스텀 WPF 스타일:** 25종 `DynamicResource` 팔레트 및 커스텀 컨트롤 스타일을 메인 창과 모든 하위 창(시작 프로그램·서비스 경량화·프로세스·대용량 파일·방화벽 관리자)에 일괄 적용하고 `optimizer_config.json`(`AppTheme`)에 영속 저장
+### 공통 UX · 데스크톱 위젯 · 자동 업데이트
+- **간편 모드(기본) ↔ 전문가 모드 전환 (`F2`):** 초보자를 위한 6종 원키 자동화 카드(초기 세팅·일상 정리·게이밍 부스트·포맷 전 올인원 백업·시스템 자가복구·전체 원상복구)와 5개 전문가 탭 즉시 전환
+- **반투명 실시간 HUD 모니터 (`F3`, `-HudOnly`):** 날짜·초 단위 대형 디지털 시계, CPU·RAM·OS 드라이브 게이지, 네트워크 송수신 듀얼 스파크라인 그래프, Win32 `GetPerformanceInfo` 저부하 프로세스 카운트, RAM 즉시 정리, 투명도 조절, 위치 고정 잠금, 로그인 시 자동실행 지원
+- **macOS 스타일 하단 앱 독 (`F4`, `-DockOnly`):** 파도 확대·클릭 바운스·드래그 앤 드롭 순서 변경/파일 등록, 실행 중 앱 다중 창 선택 전환 팝업, `1.5초` 무활동 자동 숨김 및 하단 마우스오버 복귀, 우클릭 전용 메뉴(작업표시줄 자동 숨기기 토글·시작 자동실행), 우측 시스템 버튼(메인 창·작업 관리자·재부팅·종료)
+- **GitHub 자동 업데이터 & 시스템 트레이:** SHA256 무결성 검증 후 자체 교체 업데이트, 메인 창 종료 시 트레이 숨기기 또는 HUD/앱 독 무깜빡임 유지 선택
+- **앱 자체 다크/라이트 UI 테마 전환 & 커스텀 WPF 스타일:** 25종 `DynamicResource` 팔레트 및 커스텀 컨트롤 스타일, `Frozen Brush` / 아이콘 캐시로 메모리 누수 방지
 - **프로파일 가져오기/내보내기:** `BtnExportProfile` / `BtnImportProfile`로 테마·옵션·선택 앱 구성을 JSON 프로파일로 내보내고 검증 후 원복
-- **상단 실시간 리소스 미니 바:** Win32 `GetSystemTimes` / `GlobalMemoryStatusEx` / `DriveInfo` 기반 무지연 CPU · RAM · 시스템 드라이브 여유 용량 실시간 표시
-- **최적화 적용 상태 자동 감지:** 탭 1·4·5 각 설정 항목의 현재 레지스트리/시스템 적용 여부를 `[적용됨]` / `[기본]` 배지로 실시간 표시
-- **실행 로그 도구 모음:** 로그 전체 복사, 오류/주의 항목만 필터링, 로그 지우기 지원
-- **비동기 실행 엔진:** 모든 긴 작업(2번 탭 `winget list` 스캔 포함)을 STA `Runspace`로 실행하여 UI 프리징 제거
-- **비파괴 단위 검증 스위트:** `tests/Verify-Win11Optimizer.ps1` (호스트 OS 레지스트리·서비스·방화벽을 변경하지 않는 모킹/드라이런 기반 검증)
+- **상단 실시간 리소스 미니 바 & 상태 배지:** 무지연 CPU · RAM · 드라이브 여유 용량 표시 및 각 설정 `[적용됨]` / `[기본]` 배지 실시간 감지
+- **실행 로그 도구 모음 & 탭별 `?` 도움말:** 로그 복사·필터·지우기·오래된 로그 파일 정리, 각 탭별 `?` 도움말 모달
+- **비동기 실행 엔진 & 비파괴 단위 검증 스위트:** STA `Runspace` + `-OnCompleted` 콜백, `tests/Verify-Win11Optimizer.ps1` Zero-Mutation E2E/단위 검증
 
 ### 탭 1 — `1. 시스템 · 네트워크 최적화`
 - 초기 환경 17개 항목(복원 지점, 주사율, 배율, 전원/게임모드, 블로트웨어/OneDrive, 탐색기, 확장자, 클래식 메뉴, SSD TRIM, 광고 차단, 작업표시줄, ExplorerPatcher, WU 드라이버 가드, 빠른 DNS, WSL2, 임시파일 정리)
