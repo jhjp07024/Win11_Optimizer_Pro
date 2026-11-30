@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.8.1 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.8.2 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -532,7 +532,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v7.8.1.0)"
+        Title="Windows 초기 환경 최적화 (v7.8.2.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1114,7 +1114,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.8.1.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.8.2.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3278,7 +3278,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.8.1.0"
+        $data["AppVersion"]     = "7.8.2.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -3952,7 +3952,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.8.1 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.8.2 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -4387,7 +4387,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.8.1.0"
+$script:AppVersion = "7.8.2.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -10538,16 +10538,20 @@ function Toggle-SystemHudOverlay {
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock x:Name="TxtHudWeatherIcon" Text="🌤️" FontSize="15" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="TxtHudWeatherIcon" Text="🌤️" FontSize="15" VerticalAlignment="Center" Margin="0,0,5,0"/>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="TxtHudWeatherLoc" Text="위치 확인 중..." Foreground="#E2E8F0" FontSize="10.5" FontWeight="Bold" TextTrimming="CharacterEllipsis" MaxWidth="132"/>
-                            <TextBlock x:Name="TxtHudWeatherDesc" Text="날씨 불러오는 중..." Foreground="#94A3B8" FontSize="9.5" TextTrimming="CharacterEllipsis" MaxWidth="132"/>
+                            <TextBlock x:Name="TxtHudWeatherLoc" Text="위치 확인 중..." Foreground="#E2E8F0" FontSize="10.5" FontWeight="Bold" TextTrimming="CharacterEllipsis" MaxWidth="112"/>
+                            <TextBlock x:Name="TxtHudWeatherDesc" Text="날씨 불러오는 중..." Foreground="#94A3B8" FontSize="9.5" TextTrimming="CharacterEllipsis" MaxWidth="112"/>
                         </StackPanel>
                     </StackPanel>
-                    <TextBlock x:Name="TxtHudTemp" Grid.Column="1" Text="--°C" Foreground="#FDE047" FontSize="16.5" FontWeight="Bold" FontFamily="Consolas, Malgun Gothic" VerticalAlignment="Center" Margin="4,0,5,0"/>
-                    <Button x:Name="BtnHudWeatherRefresh" Grid.Column="2" Content="↻" Width="19" Height="19"
+                    <TextBlock x:Name="TxtHudTemp" Grid.Column="1" Text="--°C" Foreground="#FDE047" FontSize="16" FontWeight="Bold" FontFamily="Consolas, Malgun Gothic" VerticalAlignment="Center" Margin="4,0,4,0"/>
+                    <Button x:Name="BtnHudWeatherLoc" Grid.Column="2" Content="📍" Width="19" Height="19" Margin="0,0,2,0"
+                            Background="#1E293B" Foreground="#38BDF8" BorderBrush="#334155" BorderThickness="1" FontSize="9.5" VerticalAlignment="Center"
+                            ToolTip="지역 직접 지정 (도시/구 검색 · 자동 감지 전환)"/>
+                    <Button x:Name="BtnHudWeatherRefresh" Grid.Column="3" Content="↻" Width="19" Height="19"
                             Background="#1E293B" Foreground="#94A3B8" BorderBrush="#334155" BorderThickness="1" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
                             ToolTip="현재 지역 날씨 새로고침 (15분마다 자동 갱신)"/>
                 </Grid>
@@ -10647,22 +10651,24 @@ function Toggle-SystemHudOverlay {
         TempText     = "--°C"
         TempVal      = [double]::NaN
         LastFetchUtc = [DateTime]::MinValue
+        ConfigPath   = (Join-Path $ScriptDir "hud_weather.json")
         Ps           = $null
         Handle       = $null
     })
 
     $ctx = @{
-        Win              = $hudWin
-        TxtDate          = $hudWin.FindName("TxtHudDate")
-        TxtTime          = $hudWin.FindName("TxtHudTime")
-        TxtWeatherIcon   = $hudWin.FindName("TxtHudWeatherIcon")
-        TxtWeatherLoc    = $hudWin.FindName("TxtHudWeatherLoc")
-        TxtWeatherDesc   = $hudWin.FindName("TxtHudWeatherDesc")
-        TxtTemp          = $hudWin.FindName("TxtHudTemp")
+        Win               = $hudWin
+        TxtDate           = $hudWin.FindName("TxtHudDate")
+        TxtTime           = $hudWin.FindName("TxtHudTime")
+        TxtWeatherIcon    = $hudWin.FindName("TxtHudWeatherIcon")
+        TxtWeatherLoc     = $hudWin.FindName("TxtHudWeatherLoc")
+        TxtWeatherDesc    = $hudWin.FindName("TxtHudWeatherDesc")
+        TxtTemp           = $hudWin.FindName("TxtHudTemp")
+        BtnWeatherLoc     = $hudWin.FindName("BtnHudWeatherLoc")
         BtnWeatherRefresh = $hudWin.FindName("BtnHudWeatherRefresh")
-        WeatherState     = $weatherState
-        TickCount        = 0
-        TxtCpu           = $hudWin.FindName("TxtHudCpu")
+        WeatherState      = $weatherState
+        TickCount         = 0
+        TxtCpu            = $hudWin.FindName("TxtHudCpu")
         PrgCpu     = $hudWin.FindName("PrgHudCpu")
         TxtRam     = $hudWin.FindName("TxtHudRam")
         PrgRam     = $hudWin.FindName("PrgHudRam")
@@ -10701,9 +10707,10 @@ function Toggle-SystemHudOverlay {
     $ctx.BtnTrimRam.Tag    = $ctx
     $ctx.BtnAutoStart.Tag  = $ctx
     $ctx.BtnOpenMain.Tag   = $ctx
+    $ctx.BtnWeatherLoc.Tag = $ctx
     $ctx.BtnWeatherRefresh.Tag = $ctx
 
-    # 현재 지역 날씨 비동기 조회 함수 (ip-api + Open-Meteo 1차 / wttr.in 폴백, UI 무차단)
+    # 현재 지역 날씨 비동기 조회 함수 (사용자 지정 지역 우선 -> ip-api + Open-Meteo -> wttr.in 폴백)
     $fetchWeatherFn = {
         param($ws)
         if ($null -eq $ws -or $ws.Fetching) { return }
@@ -10721,13 +10728,54 @@ function Toggle-SystemHudOverlay {
                 try {
                     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
                     $ok = $false
+                    $targetLat = $null
+                    $targetLon = $null
+                    $locName   = $null
 
-                    # 1차: ip-api (한국어 지역명 + 위경도) + Open-Meteo (고속 무료 날씨 API)
+                    # 0차: 사용자가 직접 지정한 지역(hud_weather.json) 우선 적용
                     try {
-                        $geo = Invoke-RestMethod -Uri "http://ip-api.com/json/?lang=ko&fields=status,city,regionName,lat,lon" -TimeoutSec 5 -ErrorAction Stop
-                        if ($null -ne $geo -and $geo.status -eq 'success' -and $null -ne $geo.lat -and $null -ne $geo.lon) {
-                            $locName = if (-not [string]::IsNullOrWhiteSpace([string]$geo.city)) { [string]$geo.city } elseif (-not [string]::IsNullOrWhiteSpace([string]$geo.regionName)) { [string]$geo.regionName } else { "현재 지역" }
-                            $omUrl = "https://api.open-meteo.com/v1/forecast?latitude=$($geo.lat)&longitude=$($geo.lon)&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code&timezone=auto"
+                        if (-not [string]::IsNullOrWhiteSpace([string]$state.ConfigPath) -and (Test-Path -LiteralPath $state.ConfigPath)) {
+                            $cfgRaw = [System.IO.File]::ReadAllText($state.ConfigPath, [System.Text.Encoding]::UTF8)
+                            if (-not [string]::IsNullOrWhiteSpace($cfgRaw)) {
+                                $cfg = $cfgRaw | ConvertFrom-Json
+                                if ($null -ne $cfg -and $cfg.Mode -eq 'Manual' -and $null -ne $cfg.Lat -and $null -ne $cfg.Lon -and (-not [string]::IsNullOrWhiteSpace([string]$cfg.Name))) {
+                                    $targetLat = [double]$cfg.Lat
+                                    $targetLon = [double]$cfg.Lon
+                                    $locName   = [string]$cfg.Name
+                                }
+                            }
+                        }
+                    } catch {}
+
+                    # 1차: 자동 모드일 때 ip-api(한국어 시/구)로 위경도 획득
+                    if ($null -eq $targetLat -or $null -eq $targetLon) {
+                        try {
+                            $geo = Invoke-RestMethod -Uri "http://ip-api.com/json/?lang=ko&fields=status,city,district,regionName,lat,lon" -TimeoutSec 5 -ErrorAction Stop
+                            if ($null -ne $geo -and $geo.status -eq 'success' -and $null -ne $geo.lat -and $null -ne $geo.lon) {
+                                $cName = [string]$geo.city
+                                $dName = [string]$geo.district
+                                $rName = [string]$geo.regionName
+                                if (-not [string]::IsNullOrWhiteSpace($cName) -and (-not [string]::IsNullOrWhiteSpace($dName)) -and ($dName -ne $cName)) {
+                                    $locName = "$cName $dName"
+                                } elseif (-not [string]::IsNullOrWhiteSpace($cName)) {
+                                    $locName = $cName
+                                } elseif (-not [string]::IsNullOrWhiteSpace($rName)) {
+                                    $locName = $rName
+                                } else {
+                                    $locName = "현재 지역"
+                                }
+                                $targetLat = [double]$geo.lat
+                                $targetLon = [double]$geo.lon
+                            }
+                        } catch {}
+                    }
+
+                    # Open-Meteo 고속 무료 날씨 조회
+                    if ($null -ne $targetLat -and $null -ne $targetLon) {
+                        try {
+                            $latStr = $targetLat.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+                            $lonStr = $targetLon.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+                            $omUrl = "https://api.open-meteo.com/v1/forecast?latitude=$latStr&longitude=$lonStr&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code&timezone=auto"
                             $om = Invoke-RestMethod -Uri $omUrl -TimeoutSec 5 -ErrorAction Stop
                             if ($null -ne $om -and $null -ne $om.current) {
                                 $tVal  = [double]$om.current.temperature_2m
@@ -10754,8 +10802,8 @@ function Toggle-SystemHudOverlay {
                                 $state.TempText = ("{0:N1}°C" -f $tVal)
                                 $ok = $true
                             }
-                        }
-                    } catch {}
+                        } catch {}
+                    }
 
                     # 2차 폴백: wttr.in JSON API
                     if (-not $ok) {
@@ -10763,9 +10811,9 @@ function Toggle-SystemHudOverlay {
                             $wt = Invoke-RestMethod -Uri "https://wttr.in/?format=j1&lang=ko" -TimeoutSec 6 -ErrorAction Stop
                             if ($null -ne $wt -and $null -ne $wt.current_condition -and $wt.current_condition.Count -gt 0) {
                                 $cc = $wt.current_condition[0]
-                                $locName = "현재 지역"
+                                $wtLoc = "현재 지역"
                                 if ($null -ne $wt.nearest_area -and $wt.nearest_area.Count -gt 0 -and $null -ne $wt.nearest_area[0].areaName) {
-                                    $locName = [string]$wt.nearest_area[0].areaName[0].value
+                                    $wtLoc = [string]$wt.nearest_area[0].areaName[0].value
                                 }
                                 $tVal = [double]$cc.temp_C
                                 $fVal = [double]$cc.FeelsLikeC
@@ -10773,7 +10821,7 @@ function Toggle-SystemHudOverlay {
                                 $wTxt = if ($null -ne $cc.lang_ko -and $cc.lang_ko.Count -gt 0) { [string]$cc.lang_ko[0].value } else { [string]$cc.weatherDesc[0].value }
                                 $wIcon = if ($wTxt -match '비|소나기') { "🌧️" } elseif ($wTxt -match '눈') { "❄️" } elseif ($wTxt -match '뇌우|천둥') { "⛈️" } elseif ($wTxt -match '안개') { "🌫️" } elseif ($wTxt -match '맑') { "☀️" } else { "☁️" }
                                 $state.Icon     = $wIcon
-                                $state.Loc      = $locName
+                                $state.Loc      = $wtLoc
                                 $state.Desc     = ("{0} · 체감 {1:N0}° · 습도 {2}%" -f $wTxt, $fVal, $hVal)
                                 $state.TempVal  = $tVal
                                 $state.TempText = ("{0:N1}°C" -f $tVal)
@@ -10801,6 +10849,160 @@ function Toggle-SystemHudOverlay {
         }
     }
     $ctx.FetchWeatherFn = $fetchWeatherFn
+
+    # 지역 직접 지정 팝업 (ISP IP 위치 오차 해결: 도시/구/동 검색 + 주요 도시 빠른 선택 + 자동 감지 복원)
+    $ctx.BtnWeatherLoc.Add_Click({
+        param($s, $e)
+        $c = $s.Tag
+        if ($null -eq $c) { return }
+
+        [xml]$locXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="HUD 날씨 지역 설정"
+        Width="350" Height="390" WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
+        Topmost="True" Background="#0F172A" Foreground="#F8FAFC" FontFamily="Malgun Gothic">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Grid.Row="0" Text="📍 HUD 날씨 지역 설정" Foreground="#38BDF8" FontSize="14" FontWeight="Bold" Margin="0,0,0,4"/>
+        <TextBlock Grid.Row="1" Text="통신사 IP 위치가 다를 경우 거주 도시·구 이름을 검색해 지정하세요." Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+        <Grid Grid.Row="2" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="TxtLocQuery" Grid.Column="0" Height="28" Padding="6,4" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569" FontSize="12" VerticalContentAlignment="Center"/>
+            <Button x:Name="BtnLocSearch" Grid.Column="1" Content="검색" Width="56" Height="28" Margin="6,0,0,0"
+                    Background="#0284C7" Foreground="White" BorderThickness="0" FontSize="12" FontWeight="Bold" Cursor="Hand"/>
+        </Grid>
+        <ListBox x:Name="LstLocResults" Grid.Row="3" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#334155" FontSize="12" Padding="2" Margin="0,0,0,10"/>
+        <Grid Grid.Row="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="BtnLocAuto" Grid.Column="0" Content="자동 감지(IP)" Height="28" Padding="10,0"
+                    Background="#334155" Foreground="#E2E8F0" BorderThickness="0" FontSize="11" FontWeight="Bold" Cursor="Hand"/>
+            <Button x:Name="BtnLocApply" Grid.Column="2" Content="선택 지역 적용" Height="28" Padding="14,0"
+                    Background="#0F766E" Foreground="White" BorderThickness="0" FontSize="11.5" FontWeight="Bold" Cursor="Hand"/>
+        </Grid>
+    </Grid>
+</Window>
+"@
+        $lRdr = New-Object System.Xml.XmlNodeReader $locXaml
+        $lWin = [Windows.Markup.XamlReader]::Load($lRdr)
+        $txtQ    = $lWin.FindName("TxtLocQuery")
+        $btnSrch = $lWin.FindName("BtnLocSearch")
+        $lstRes  = $lWin.FindName("LstLocResults")
+        $btnAuto = $lWin.FindName("BtnLocAuto")
+        $btnApp  = $lWin.FindName("BtnLocApply")
+
+        $presets = @(
+            [PSCustomObject]@{ Display = "서울특별시 (대한민국)";       Name = "서울";   Lat = 37.5665; Lon = 126.9780 },
+            [PSCustomObject]@{ Display = "인천광역시 (대한민국)";       Name = "인천";   Lat = 37.4563; Lon = 126.7052 },
+            [PSCustomObject]@{ Display = "경기도 수원시 (대한민국)";    Name = "수원";   Lat = 37.2636; Lon = 127.0286 },
+            [PSCustomObject]@{ Display = "경기도 성남시 (대한민국)";    Name = "성남";   Lat = 37.4201; Lon = 127.1262 },
+            [PSCustomObject]@{ Display = "경기도 용인시 (대한민국)";    Name = "용인";   Lat = 37.2411; Lon = 127.1776 },
+            [PSCustomObject]@{ Display = "경기도 고양시 (대한민국)";    Name = "고양";   Lat = 37.6584; Lon = 126.8320 },
+            [PSCustomObject]@{ Display = "대전광역시 (대한민국)";       Name = "대전";   Lat = 36.3504; Lon = 127.3845 },
+            [PSCustomObject]@{ Display = "대구광역시 (대한민국)";       Name = "대구";   Lat = 35.8714; Lon = 128.6014 },
+            [PSCustomObject]@{ Display = "부산광역시 (대한민국)";       Name = "부산";   Lat = 35.1796; Lon = 129.0756 },
+            [PSCustomObject]@{ Display = "광주광역시 (대한민국)";       Name = "광주";   Lat = 35.1595; Lon = 126.8526 },
+            [PSCustomObject]@{ Display = "울산광역시 (대한민국)";       Name = "울산";   Lat = 35.5384; Lon = 129.3114 },
+            [PSCustomObject]@{ Display = "세종특별자치시 (대한민국)";   Name = "세종";   Lat = 36.4800; Lon = 127.2890 },
+            [PSCustomObject]@{ Display = "제주특별자치도 (대한민국)";   Name = "제주";   Lat = 33.4996; Lon = 126.5312 }
+        )
+        $lstRes.DisplayMemberPath = "Display"
+        foreach ($pr in $presets) { [void]$lstRes.Items.Add($pr) }
+
+        $lCtx = @{ Win = $lWin; HudCtx = $c; TxtQ = $txtQ; Lst = $lstRes }
+        $btnSrch.Tag = $lCtx
+        $txtQ.Tag    = $lCtx
+        $btnApp.Tag  = $lCtx
+        $btnAuto.Tag = $lCtx
+        $lstRes.Tag  = $lCtx
+
+        $doSearch = {
+            param($lc)
+            $q = $lc.TxtQ.Text.Trim()
+            if ([string]::IsNullOrWhiteSpace($q)) { return }
+            try {
+                [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+                $enc = [System.Uri]::EscapeDataString($q)
+                $res = Invoke-RestMethod -Uri "https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=10&language=ko&format=json" -TimeoutSec 5 -ErrorAction Stop
+                $lc.Lst.Items.Clear()
+                if ($null -ne $res -and $null -ne $res.results -and $res.results.Count -gt 0) {
+                    foreach ($r in $res.results) {
+                        $adm = if (-not [string]::IsNullOrWhiteSpace([string]$r.admin1)) { "$($r.admin1), " } else { "" }
+                        $cty = [string]$r.country
+                        $disp = "$($r.name) ($adm$cty)"
+                        [void]$lc.Lst.Items.Add([PSCustomObject]@{
+                            Display = $disp
+                            Name    = [string]$r.name
+                            Lat     = [double]$r.latitude
+                            Lon     = [double]$r.longitude
+                        })
+                    }
+                    $lc.Lst.SelectedIndex = 0
+                } else {
+                    [System.Windows.MessageBox]::Show("'$q'에 해당하는 지역을 찾지 못했습니다.`n시/군/구 단위 이름(예: 수원, 분당, 부산, 천안)으로 검색해 보세요.", "검색 결과 없음", "OK", "Information")
+                }
+            } catch {
+                [System.Windows.MessageBox]::Show("지역 검색 오류: $($_.Exception.Message)", "오류", "OK", "Warning")
+            }
+        }
+        $lCtx.SearchFn = $doSearch
+
+        $btnSrch.Add_Click({ param($s, $e); & $s.Tag.SearchFn $s.Tag })
+        $txtQ.Add_KeyDown({
+            param($s, $e)
+            if ($e.Key -eq [System.Windows.Input.Key]::Enter) { & $s.Tag.SearchFn $s.Tag }
+        })
+        $applySelected = {
+            param($lc)
+            $sel = $lc.Lst.SelectedItem
+            if ($null -eq $sel) {
+                [System.Windows.MessageBox]::Show("목록에서 적용할 지역을 선택해 주세요.", "지역 선택", "OK", "Information")
+                return
+            }
+            try {
+                $cfgJson = ([PSCustomObject]@{ Mode = "Manual"; Name = [string]$sel.Name; Lat = [double]$sel.Lat; Lon = [double]$sel.Lon } | ConvertTo-Json -Compress)
+                [System.IO.File]::WriteAllText($lc.HudCtx.WeatherState.ConfigPath, $cfgJson, (New-Object System.Text.UTF8Encoding($false)))
+                if ($null -ne $lc.HudCtx.TxtWeatherLoc)  { $lc.HudCtx.TxtWeatherLoc.Text  = [string]$sel.Name }
+                if ($null -ne $lc.HudCtx.TxtWeatherDesc) { $lc.HudCtx.TxtWeatherDesc.Text = "날씨 불러오는 중..." }
+                $lc.HudCtx.WeatherState.Fetching = $false
+                & $lc.HudCtx.FetchWeatherFn $lc.HudCtx.WeatherState
+                $lc.Win.Close()
+            } catch {}
+        }
+        $lCtx.ApplyFn = $applySelected
+
+        $btnApp.Add_Click({ param($s, $e); & $s.Tag.ApplyFn $s.Tag })
+        $lstRes.Add_MouseDoubleClick({ param($s, $e); if ($null -ne $s.SelectedItem) { & $s.Tag.ApplyFn $s.Tag } })
+        $btnAuto.Add_Click({
+            param($s, $e)
+            $lc = $s.Tag
+            try {
+                $cfgJson = ([PSCustomObject]@{ Mode = "Auto"; Name = ""; Lat = 0; Lon = 0 } | ConvertTo-Json -Compress)
+                [System.IO.File]::WriteAllText($lc.HudCtx.WeatherState.ConfigPath, $cfgJson, (New-Object System.Text.UTF8Encoding($false)))
+                if ($null -ne $lc.HudCtx.TxtWeatherLoc)  { $lc.HudCtx.TxtWeatherLoc.Text  = "자동 감지 중..." }
+                if ($null -ne $lc.HudCtx.TxtWeatherDesc) { $lc.HudCtx.TxtWeatherDesc.Text = "날씨 불러오는 중..." }
+                $lc.HudCtx.WeatherState.Fetching = $false
+                & $lc.HudCtx.FetchWeatherFn $lc.HudCtx.WeatherState
+                $lc.Win.Close()
+            } catch {}
+        })
+
+        $lWin.ShowDialog() | Out-Null
+    })
+
     $ctx.BtnWeatherRefresh.Add_Click({
         param($s, $e)
         $c = $s.Tag
