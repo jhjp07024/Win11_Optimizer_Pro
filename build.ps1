@@ -8,10 +8,10 @@
     .\build.ps1                 # 번들링 + 검증 + EXE & 포터블 ZIP 빌드
     .\build.ps1 -SkipExe        # 번들링 + 검증만 수행 (ps2exe 생략)
     .\build.ps1 -PortableOnly   # 번들링 + 검증 + 포터블 ZIP만 생성 (ps2exe 생략, V3 등 백신 오탐 방지용)
-    .\build.ps1 -Version 7.8.0.0
+    .\build.ps1 -Version 7.8.1.0
 #>
 param(
-    [string]$Version = "7.8.0.0",
+    [string]$Version = "7.8.1.0",
     [switch]$SkipExe,
     [switch]$PortableOnly,
     [switch]$PublishRelease,

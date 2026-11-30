@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.8 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.8.1 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -532,7 +532,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v7.8.0.0)"
+        Title="Windows 초기 환경 최적화 (v7.8.1.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1114,7 +1114,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.8.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.8.1.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3278,7 +3278,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.8.0.0"
+        $data["AppVersion"]     = "7.8.1.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -3952,7 +3952,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.8 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.8.1 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -4387,7 +4387,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.8.0.0"
+$script:AppVersion = "7.8.1.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -10524,11 +10524,33 @@ function Toggle-SystemHudOverlay {
             </Grid>
 
             <!-- 현재 날짜 및 시간 (초 단위) -->
-            <Border Background="#801E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8">
+            <Border Background="#801E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,6">
                 <StackPanel HorizontalAlignment="Center">
                     <TextBlock x:Name="TxtHudDate" Text="0000-00-00 (-)" Foreground="#CBD5E1" FontSize="13.5" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,1"/>
                     <TextBlock x:Name="TxtHudTime" Text="00:00:00" Foreground="#F8FAFC" FontSize="26" FontWeight="Bold" FontFamily="Consolas, Malgun Gothic" HorizontalAlignment="Center"/>
                 </StackPanel>
+            </Border>
+
+            <!-- 현재 지역 날씨 및 온도 -->
+            <Border Background="#801E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtHudWeatherIcon" Text="🌤️" FontSize="15" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtHudWeatherLoc" Text="위치 확인 중..." Foreground="#E2E8F0" FontSize="10.5" FontWeight="Bold" TextTrimming="CharacterEllipsis" MaxWidth="132"/>
+                            <TextBlock x:Name="TxtHudWeatherDesc" Text="날씨 불러오는 중..." Foreground="#94A3B8" FontSize="9.5" TextTrimming="CharacterEllipsis" MaxWidth="132"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <TextBlock x:Name="TxtHudTemp" Grid.Column="1" Text="--°C" Foreground="#FDE047" FontSize="16.5" FontWeight="Bold" FontFamily="Consolas, Malgun Gothic" VerticalAlignment="Center" Margin="4,0,5,0"/>
+                    <Button x:Name="BtnHudWeatherRefresh" Grid.Column="2" Content="↻" Width="19" Height="19"
+                            Background="#1E293B" Foreground="#94A3B8" BorderBrush="#334155" BorderThickness="1" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                            ToolTip="현재 지역 날씨 새로고침 (15분마다 자동 갱신)"/>
+                </Grid>
             </Border>
 
             <!-- CPU -->
@@ -10616,12 +10638,31 @@ function Toggle-SystemHudOverlay {
         $hudWin.Top  = $wa.Top + 18
     } catch {}
 
+    $weatherState = [hashtable]::Synchronized(@{
+        Fetching     = $false
+        Dirty        = $false
+        Icon         = "🌤️"
+        Loc          = "위치 확인 중..."
+        Desc         = "날씨 불러오는 중..."
+        TempText     = "--°C"
+        TempVal      = [double]::NaN
+        LastFetchUtc = [DateTime]::MinValue
+        Ps           = $null
+        Handle       = $null
+    })
+
     $ctx = @{
-        Win        = $hudWin
-        TxtDate    = $hudWin.FindName("TxtHudDate")
-        TxtTime    = $hudWin.FindName("TxtHudTime")
-        TickCount  = 0
-        TxtCpu     = $hudWin.FindName("TxtHudCpu")
+        Win              = $hudWin
+        TxtDate          = $hudWin.FindName("TxtHudDate")
+        TxtTime          = $hudWin.FindName("TxtHudTime")
+        TxtWeatherIcon   = $hudWin.FindName("TxtHudWeatherIcon")
+        TxtWeatherLoc    = $hudWin.FindName("TxtHudWeatherLoc")
+        TxtWeatherDesc   = $hudWin.FindName("TxtHudWeatherDesc")
+        TxtTemp          = $hudWin.FindName("TxtHudTemp")
+        BtnWeatherRefresh = $hudWin.FindName("BtnHudWeatherRefresh")
+        WeatherState     = $weatherState
+        TickCount        = 0
+        TxtCpu           = $hudWin.FindName("TxtHudCpu")
         PrgCpu     = $hudWin.FindName("PrgHudCpu")
         TxtRam     = $hudWin.FindName("TxtHudRam")
         PrgRam     = $hudWin.FindName("PrgHudRam")
@@ -10660,6 +10701,114 @@ function Toggle-SystemHudOverlay {
     $ctx.BtnTrimRam.Tag    = $ctx
     $ctx.BtnAutoStart.Tag  = $ctx
     $ctx.BtnOpenMain.Tag   = $ctx
+    $ctx.BtnWeatherRefresh.Tag = $ctx
+
+    # 현재 지역 날씨 비동기 조회 함수 (ip-api + Open-Meteo 1차 / wttr.in 폴백, UI 무차단)
+    $fetchWeatherFn = {
+        param($ws)
+        if ($null -eq $ws -or $ws.Fetching) { return }
+        $ws.Fetching = $true
+        $ws.LastFetchUtc = [DateTime]::UtcNow
+        try {
+            if ($null -ne $ws.Ps) {
+                try { $ws.Ps.Dispose() } catch {}
+                $ws.Ps = $null
+                $ws.Handle = $null
+            }
+            $ps = [PowerShell]::Create()
+            $null = $ps.AddScript({
+                param($state)
+                try {
+                    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+                    $ok = $false
+
+                    # 1차: ip-api (한국어 지역명 + 위경도) + Open-Meteo (고속 무료 날씨 API)
+                    try {
+                        $geo = Invoke-RestMethod -Uri "http://ip-api.com/json/?lang=ko&fields=status,city,regionName,lat,lon" -TimeoutSec 5 -ErrorAction Stop
+                        if ($null -ne $geo -and $geo.status -eq 'success' -and $null -ne $geo.lat -and $null -ne $geo.lon) {
+                            $locName = if (-not [string]::IsNullOrWhiteSpace([string]$geo.city)) { [string]$geo.city } elseif (-not [string]::IsNullOrWhiteSpace([string]$geo.regionName)) { [string]$geo.regionName } else { "현재 지역" }
+                            $omUrl = "https://api.open-meteo.com/v1/forecast?latitude=$($geo.lat)&longitude=$($geo.lon)&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code&timezone=auto"
+                            $om = Invoke-RestMethod -Uri $omUrl -TimeoutSec 5 -ErrorAction Stop
+                            if ($null -ne $om -and $null -ne $om.current) {
+                                $tVal  = [double]$om.current.temperature_2m
+                                $fVal  = [double]$om.current.apparent_temperature
+                                $hVal  = [int][Math]::Round([double]$om.current.relative_humidity_2m)
+                                $wCode = [int]$om.current.weather_code
+                                $wIcon = "🌤️"; $wTxt = "구름"
+                                switch ($wCode) {
+                                    0 { $wIcon = "☀️"; $wTxt = "맑음" }
+                                    { $_ -in 1, 2 } { $wIcon = "🌤️"; $wTxt = "대체로 맑음" }
+                                    3 { $wIcon = "☁️"; $wTxt = "흐림" }
+                                    { $_ -in 45, 48 } { $wIcon = "🌫️"; $wTxt = "안개" }
+                                    { $_ -in 51, 53, 55, 56, 57 } { $wIcon = "🌦️"; $wTxt = "이슬비" }
+                                    { $_ -in 61, 63, 65, 66, 67 } { $wIcon = "🌧️"; $wTxt = "비" }
+                                    { $_ -in 71, 73, 75, 77 } { $wIcon = "❄️"; $wTxt = "눈" }
+                                    { $_ -in 80, 81, 82 } { $wIcon = "🌧️"; $wTxt = "소나기" }
+                                    { $_ -in 85, 86 } { $wIcon = "🌨️"; $wTxt = "눈보라" }
+                                    { $_ -in 95, 96, 99 } { $wIcon = "⛈️"; $wTxt = "뇌우" }
+                                }
+                                $state.Icon     = $wIcon
+                                $state.Loc      = $locName
+                                $state.Desc     = ("{0} · 체감 {1:N0}° · 습도 {2}%" -f $wTxt, $fVal, $hVal)
+                                $state.TempVal  = $tVal
+                                $state.TempText = ("{0:N1}°C" -f $tVal)
+                                $ok = $true
+                            }
+                        }
+                    } catch {}
+
+                    # 2차 폴백: wttr.in JSON API
+                    if (-not $ok) {
+                        try {
+                            $wt = Invoke-RestMethod -Uri "https://wttr.in/?format=j1&lang=ko" -TimeoutSec 6 -ErrorAction Stop
+                            if ($null -ne $wt -and $null -ne $wt.current_condition -and $wt.current_condition.Count -gt 0) {
+                                $cc = $wt.current_condition[0]
+                                $locName = "현재 지역"
+                                if ($null -ne $wt.nearest_area -and $wt.nearest_area.Count -gt 0 -and $null -ne $wt.nearest_area[0].areaName) {
+                                    $locName = [string]$wt.nearest_area[0].areaName[0].value
+                                }
+                                $tVal = [double]$cc.temp_C
+                                $fVal = [double]$cc.FeelsLikeC
+                                $hVal = [string]$cc.humidity
+                                $wTxt = if ($null -ne $cc.lang_ko -and $cc.lang_ko.Count -gt 0) { [string]$cc.lang_ko[0].value } else { [string]$cc.weatherDesc[0].value }
+                                $wIcon = if ($wTxt -match '비|소나기') { "🌧️" } elseif ($wTxt -match '눈') { "❄️" } elseif ($wTxt -match '뇌우|천둥') { "⛈️" } elseif ($wTxt -match '안개') { "🌫️" } elseif ($wTxt -match '맑') { "☀️" } else { "☁️" }
+                                $state.Icon     = $wIcon
+                                $state.Loc      = $locName
+                                $state.Desc     = ("{0} · 체감 {1:N0}° · 습도 {2}%" -f $wTxt, $fVal, $hVal)
+                                $state.TempVal  = $tVal
+                                $state.TempText = ("{0:N1}°C" -f $tVal)
+                                $ok = $true
+                            }
+                        } catch {}
+                    }
+
+                    if (-not $ok) {
+                        $state.Icon     = "🌐"
+                        $state.Loc      = "날씨 오프라인"
+                        $state.Desc     = "네트워크 확인 후 ↻ 클릭"
+                        $state.TempVal  = [double]::NaN
+                        $state.TempText = "--°C"
+                    }
+                } catch {} finally {
+                    $state.Dirty    = $true
+                    $state.Fetching = $false
+                }
+            }).AddArgument($ws)
+            $ws.Ps     = $ps
+            $ws.Handle = $ps.BeginInvoke()
+        } catch {
+            $ws.Fetching = $false
+        }
+    }
+    $ctx.FetchWeatherFn = $fetchWeatherFn
+    $ctx.BtnWeatherRefresh.Add_Click({
+        param($s, $e)
+        $c = $s.Tag
+        if ($null -ne $c -and $null -ne $c.FetchWeatherFn) {
+            if ($null -ne $c.TxtWeatherDesc) { $c.TxtWeatherDesc.Text = "날씨 갱신 중..." }
+            & $c.FetchWeatherFn $c.WeatherState
+        }
+    })
 
     # 시작 시 자동실행 현재 상태 반영
     $isAutoOn = Test-AutoHudScheduled
@@ -10782,6 +10931,31 @@ function Toggle-SystemHudOverlay {
             $dowNames = @("일","월","화","수","목","금","토")
             if ($null -ne $c.TxtDate) { $c.TxtDate.Text = ("{0:yyyy-MM-dd} ({1})" -f $now, $dowNames[[int]$now.DayOfWeek]) }
             if ($null -ne $c.TxtTime) { $c.TxtTime.Text = $now.ToString("HH:mm:ss") }
+
+            # 비동기 날씨 결과 UI 반영 & 15분 주기 자동 갱신
+            if ($null -ne $c.WeatherState) {
+                if ($c.WeatherState.Dirty) {
+                    $c.WeatherState.Dirty = $false
+                    if ($null -ne $c.TxtWeatherIcon) { $c.TxtWeatherIcon.Text = [string]$c.WeatherState.Icon }
+                    if ($null -ne $c.TxtWeatherLoc)  { $c.TxtWeatherLoc.Text  = [string]$c.WeatherState.Loc }
+                    if ($null -ne $c.TxtWeatherDesc) { $c.TxtWeatherDesc.Text = [string]$c.WeatherState.Desc }
+                    if ($null -ne $c.TxtTemp) {
+                        $c.TxtTemp.Text = [string]$c.WeatherState.TempText
+                        $tv = $c.WeatherState.TempVal
+                        $tHex = if (-not [double]::IsNaN($tv) -and $tv -le 0.0) { "#38BDF8" } elseif (-not [double]::IsNaN($tv) -and $tv -ge 28.0) { "#FB923C" } else { "#FDE047" }
+                        $c.TxtTemp.Foreground = Get-FrozenBrush $tHex
+                    }
+                    if ($null -ne $c.WeatherState.Ps -and $null -ne $c.WeatherState.Handle -and $c.WeatherState.Handle.IsCompleted) {
+                        try { $c.WeatherState.Ps.EndInvoke($c.WeatherState.Handle) | Out-Null } catch {}
+                        try { $c.WeatherState.Ps.Dispose() } catch {}
+                        $c.WeatherState.Ps = $null
+                        $c.WeatherState.Handle = $null
+                    }
+                } elseif ((-not $c.WeatherState.Fetching) -and $null -ne $c.FetchWeatherFn -and (([DateTime]::UtcNow - $c.WeatherState.LastFetchUtc).TotalMinutes -ge 15)) {
+                    & $c.FetchWeatherFn $c.WeatherState
+                }
+            }
+
             if (-not $ForceFull) {
                 $c.TickCount = ($c.TickCount + 1) % 3
                 if ($c.TickCount -ne 0) { return }
@@ -10910,6 +11084,11 @@ function Toggle-SystemHudOverlay {
         try {
             $c = $s.Tag
             if ($null -ne $c -and $null -ne $c.Timer) { $c.Timer.Stop() }
+            if ($null -ne $c -and $null -ne $c.WeatherState -and $null -ne $c.WeatherState.Ps) {
+                try { $c.WeatherState.Ps.Stop() } catch {}
+                try { $c.WeatherState.Ps.Dispose() } catch {}
+                $c.WeatherState.Ps = $null
+            }
             if ($null -ne $c -and $null -ne $c.SyncHash) {
                 $c.SyncHash.HudWindow = $null
                 $c.SyncHash.HudTimer  = $null
@@ -10926,6 +11105,7 @@ function Toggle-SystemHudOverlay {
 
     $SyncHash.HudWindow = $hudWin
     $SyncHash.HudTimer  = $hudTimer
+    & $fetchWeatherFn $weatherState
     & $updateHudFn $ctx $true
     $hudTimer.Start()
     if ($ModalMode) {
