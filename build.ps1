@@ -5,24 +5,27 @@
     src/ 디렉터리의 기능별 모듈(.ps1, .xaml)을 하나의 UTF-8 with BOM 스크립트(Win11_Optimizer_GUI.ps1)로
     자동 번들링하고, 구문/XAML/인코딩/컨트롤 바인딩을 검증한 뒤 ps2exe로 단일 실행 파일(Win11_Optimizer_Pro.exe)을 빌드합니다.
 .EXAMPLE
-    .\build.ps1                 # 번들링 + 검증 + Win11_Optimizer_Pro.exe 빌드
+    .\build.ps1                 # 번들링 + 검증 + EXE & 포터블 ZIP 빌드
     .\build.ps1 -SkipExe        # 번들링 + 검증만 수행 (ps2exe 생략)
+    .\build.ps1 -PortableOnly   # 번들링 + 검증 + 포터블 ZIP만 생성 (ps2exe 생략, V3 등 백신 오탐 방지용)
     .\build.ps1 -Version 7.8.0.0
 #>
 param(
     [string]$Version = "7.8.0.0",
     [switch]$SkipExe,
+    [switch]$PortableOnly,
     [switch]$PublishRelease,
     [string]$ReleaseNotes = ""
 )
 
 $ErrorActionPreference = 'Stop'
-$RootDir    = $PSScriptRoot
-$SrcDir     = Join-Path $RootDir "src"
-$BundlePath = Join-Path $RootDir "Win11_Optimizer_GUI.ps1"
-$ExePath    = Join-Path $RootDir "Win11_Optimizer_Pro.exe"
-$IconPath   = Join-Path $RootDir "optimizer.ico"
-$XamlPath   = Join-Path $SrcDir  "01_MainWindow.xaml"
+$RootDir         = $PSScriptRoot
+$SrcDir          = Join-Path $RootDir "src"
+$BundlePath      = Join-Path $RootDir "Win11_Optimizer_GUI.ps1"
+$ExePath         = Join-Path $RootDir "Win11_Optimizer_Pro.exe"
+$PortableZipPath = Join-Path $RootDir "Win11_Optimizer_Pro_Portable.zip"
+$IconPath        = Join-Path $RootDir "optimizer.ico"
+$XamlPath        = Join-Path $SrcDir  "01_MainWindow.xaml"
 
 $utf8Bom = New-Object System.Text.UTF8Encoding($true)
 
@@ -125,27 +128,79 @@ try {
     Remove-Item -Path $tmpVerify -Force -ErrorAction SilentlyContinue
 }
 
-if ($SkipExe) {
-    Write-Host "=== [4/4] -SkipExe 옵션으로 EXE 빌드를 생략했습니다. ===" -ForegroundColor Yellow
+if ($SkipExe -and (-not $PortableOnly)) {
+    Write-Host "=== [4/4] -SkipExe 옵션으로 EXE/포터블 빌드를 생략했습니다. ===" -ForegroundColor Yellow
     exit 0
 }
 
-Write-Host "=== [4/4] ps2exe 단일 실행 파일 빌드 (v$Version) ===" -ForegroundColor Cyan
-Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process -Force
-Import-Module ps2exe -Force
-Invoke-ps2exe -inputFile $BundlePath -outputFile $ExePath -iconFile $IconPath `
-    -noConsole -STA -requireAdmin -x64 `
-    -title "Windows 초기 환경 최적화 (v$Version)" -version $Version
+# 포터블 ZIP 패키지 생성 (ps2exe 패킹 없음 -> V3 등 백신 휴리스틱 오탐 방지)
+Write-Host "=== [4/5] 포터블 패키지 생성 (Win11_Optimizer_Pro_Portable.zip, v$Version) ===" -ForegroundColor Cyan
+$stageDir = Join-Path $env:TEMP ("w11opt_portable_" + [Guid]::NewGuid().ToString("N"))
+New-Item -Path $stageDir -ItemType Directory -Force | Out-Null
+try {
+    Copy-Item -LiteralPath $BundlePath -Destination (Join-Path $stageDir "Win11_Optimizer_GUI.ps1") -Force
+    foreach ($optFile in @("apps.json", "optimizer.ico")) {
+        $srcF = Join-Path $RootDir $optFile
+        if (Test-Path -LiteralPath $srcF) { Copy-Item -LiteralPath $srcF -Destination (Join-Path $stageDir $optFile) -Force }
+    }
+    $batContent = "@echo off`r`ncd /d `"%~dp0`"`r`nstart `"`" powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"%~dp0Win11_Optimizer_GUI.ps1`"`r`n"
+    [System.IO.File]::WriteAllText((Join-Path $stageDir "Run_Win11_Optimizer.bat"), $batContent, [System.Text.Encoding]::ASCII)
 
-$exeInfo = Get-Item $ExePath
-$sha256 = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToUpperInvariant()
+    $readmeContent = @"
+Win11_Optimizer_Pro v$Version — 포터블 패키지 (V3 등 백신 오탐 방지용)
+=======================================================================
+
+[실행 방법]
+1. 이 ZIP 파일의 압축을 원하는 폴더에 풉니다.
+2. 'Run_Win11_Optimizer.bat' 파일을 더블클릭하면 관리자 권한 승인 후 실행됩니다.
+
+[포터블 패키지를 제공하는 이유]
+- Win11_Optimizer_Pro.exe는 PowerShell 스크립트를 ps2exe로 패킹한 단일 실행 파일로,
+  무서명 ps2exe 스텁 특성상 V3·알약 등 일부 백신에서 악성코드로 오탐(False Positive)될 수 있습니다.
+- 이 포터블 패키지는 패킹 없는 투명한 원본 PowerShell 스크립트(Win11_Optimizer_GUI.ps1)를
+  직접 실행하므로 백신 오탐 없이 동일하게 모든 기능을 안전하게 사용할 수 있습니다.
+"@
+    [System.IO.File]::WriteAllText((Join-Path $stageDir "README_PORTABLE.txt"), $readmeContent, $utf8Bom)
+
+    if (Test-Path -LiteralPath $PortableZipPath) { Remove-Item -LiteralPath $PortableZipPath -Force }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($stageDir, $PortableZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+} finally {
+    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+$zipInfo = Get-Item -LiteralPath $PortableZipPath
+$zipSha256 = (Get-FileHash -LiteralPath $PortableZipPath -Algorithm SHA256).Hash.ToUpperInvariant()
+Write-Host ("  -> 포터블 ZIP 생성 완료: {0} ({1:N1} KB)" -f $zipInfo.Name, ($zipInfo.Length / 1KB)) -ForegroundColor Green
+
 $shaPath = Join-Path $PSScriptRoot "SHA256SUMS.txt"
-[System.IO.File]::WriteAllText($shaPath, "$sha256  Win11_Optimizer_Pro.exe`r`n", (New-Object System.Text.UTF8Encoding($false)))
-Write-Host ("  -> 빌드 완료: {0} ({1:N1} KB, v{2})" -f $exeInfo.Name, ($exeInfo.Length / 1KB), $exeInfo.VersionInfo.FileVersion) -ForegroundColor Green
-Write-Host ("  -> SHA256SUMS.txt 생성 완료: {0}" -f $sha256) -ForegroundColor Green
+$shaLines = New-Object System.Collections.ArrayList
+$uploadAssets = New-Object System.Collections.ArrayList
+
+if (-not $PortableOnly) {
+    Write-Host "=== [5/5] ps2exe 단일 실행 파일 빌드 (v$Version) ===" -ForegroundColor Cyan
+    Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process -Force
+    Import-Module ps2exe -Force
+    Invoke-ps2exe -inputFile $BundlePath -outputFile $ExePath -iconFile $IconPath `
+        -noConsole -STA -requireAdmin -x64 `
+        -title "Windows 초기 환경 최적화 (v$Version)" -version $Version
+
+    $exeInfo = Get-Item $ExePath
+    $sha256 = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToUpperInvariant()
+    [void]$shaLines.Add("$sha256  Win11_Optimizer_Pro.exe")
+    [void]$uploadAssets.Add($ExePath)
+    Write-Host ("  -> 빌드 완료: {0} ({1:N1} KB, v{2})" -f $exeInfo.Name, ($exeInfo.Length / 1KB), $exeInfo.VersionInfo.FileVersion) -ForegroundColor Green
+} else {
+    Write-Host "=== [5/5] -PortableOnly 옵션으로 ps2exe EXE 빌드를 생략했습니다. ===" -ForegroundColor Yellow
+}
+
+[void]$shaLines.Add("$zipSha256  Win11_Optimizer_Pro_Portable.zip")
+[void]$uploadAssets.Add($PortableZipPath)
+[System.IO.File]::WriteAllText($shaPath, (($shaLines -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+[void]$uploadAssets.Add($shaPath)
+Write-Host ("  -> SHA256SUMS.txt 생성 완료 (포터블 ZIP: {0})" -f $zipSha256) -ForegroundColor Green
 
 if ($PublishRelease) {
-    Write-Host "=== [5/5] GitHub Release 자동 배포 (v$Version) ===" -ForegroundColor Cyan
+    Write-Host "=== [Release] GitHub Release 자동 배포 (v$Version) ===" -ForegroundColor Cyan
     $ghExe = "C:\Program Files\GitHub CLI\gh.exe"
     if (-not (Test-Path $ghExe)) { $ghExe = "gh" }
     $tag = "v$Version"
@@ -155,12 +210,12 @@ if ($PublishRelease) {
     $relExists = ($LASTEXITCODE -eq 0)
     $ErrorActionPreference = $prevEap
     if ($relExists) {
-        & $ghExe release upload $tag $ExePath $shaPath --clobber
+        & $ghExe release upload $tag @uploadAssets --clobber
     } else {
         if ([string]::IsNullOrWhiteSpace($ReleaseNotes)) {
-            & $ghExe release create $tag $ExePath $shaPath --title "Win11_Optimizer_Pro $tag" --generate-notes
+            & $ghExe release create $tag @uploadAssets --title "Win11_Optimizer_Pro $tag" --generate-notes
         } else {
-            & $ghExe release create $tag $ExePath $shaPath --title "Win11_Optimizer_Pro $tag" --notes $ReleaseNotes
+            & $ghExe release create $tag @uploadAssets --title "Win11_Optimizer_Pro $tag" --notes $ReleaseNotes
         }
     }
     if ($LASTEXITCODE -ne 0) { throw "GitHub Release 배포 실패 (exit code: $LASTEXITCODE)" }
