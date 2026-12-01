@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9.3 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.0 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -355,6 +355,44 @@ public class SystemToolsHelper {
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
     public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+    public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    public static bool IsTaskbarVisible() {
+        try {
+            IntPtr h = FindWindow("Shell_TrayWnd", null);
+            if (h == IntPtr.Zero) return false;
+            return IsWindowVisible(h);
+        } catch {
+            return true;
+        }
+    }
+
+    public static bool SetTaskbarCompletelyHidden(bool hide) {
+        try {
+            if (hide) {
+                SetTaskbarAutoHide(true);
+            }
+            int cmd = hide ? 0 : 5; // SW_HIDE : SW_SHOW
+            IntPtr hMain = FindWindow("Shell_TrayWnd", null);
+            if (hMain != IntPtr.Zero) {
+                ShowWindow(hMain, cmd);
+            }
+            IntPtr hSec = IntPtr.Zero;
+            while (true) {
+                hSec = FindWindowEx(IntPtr.Zero, hSec, "Shell_SecondaryTrayWnd", null);
+                if (hSec == IntPtr.Zero) break;
+                ShowWindow(hSec, cmd);
+            }
+            return !IsTaskbarVisible();
+        } catch {
+            return false;
+        }
+    }
 
     public static bool GetTaskbarAutoHide() {
         try {
@@ -834,6 +872,79 @@ public class SystemToolsHelper {
                 PostMessage(new IntPtr(hwndVal), 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
             }
         } catch {}
+    }
+
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    public static void AdjustVolume(int delta) {
+        try {
+            byte vk = (delta == 0) ? (byte)0xAD : ((delta > 0) ? (byte)0xAF : (byte)0xAE); // MUTE / VOL_UP / VOL_DOWN
+            int steps = (delta == 0) ? 1 : Math.Min(5, Math.Abs(delta));
+            for (int i = 0; i < steps; i++) {
+                keybd_event(vk, 0, 0, UIntPtr.Zero);
+                keybd_event(vk, 0, 2, UIntPtr.Zero); // KEYEVENTF_KEYUP
+            }
+        } catch {}
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SHQUERYRBINFO {
+        public int cbSize;
+        public long i64Size;
+        public long i64NumItems;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHQueryRecycleBin(string pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHEmptyRecycleBin(IntPtr hwnd, string pszRootPath, uint dwFlags);
+
+    public static long[] GetRecycleBinStats() {
+        try {
+            SHQUERYRBINFO info = new SHQUERYRBINFO();
+            info.cbSize = Marshal.SizeOf(typeof(SHQUERYRBINFO));
+            if (SHQueryRecycleBin(null, ref info) == 0) {
+                return new long[] { info.i64NumItems, info.i64Size };
+            }
+        } catch {}
+        return new long[] { 0, 0 };
+    }
+
+    public static bool EmptyRecycleBinNow() {
+        try {
+            // SHERB_NOCONFIRMATION (0x1) | SHERB_NOPROGRESSUI (0x2)
+            return (SHEmptyRecycleBin(IntPtr.Zero, null, 0x0001 | 0x0002) == 0);
+        } catch {
+            return false;
+        }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+    public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    public static bool SetWindowClickThrough(long hwndVal, bool enable) {
+        try {
+            IntPtr hWnd = new IntPtr(hwndVal);
+            if (hWnd == IntPtr.Zero) return false;
+            int exStyle = GetWindowLong(hWnd, -20); // GWL_EXSTYLE
+            if (enable) {
+                exStyle |= 0x00000020; // WS_EX_TRANSPARENT
+            } else {
+                exStyle &= ~0x00000020;
+            }
+            SetWindowLong(hWnd, -20, exStyle);
+            return true;
+        } catch {
+            return false;
+        }
     }
 }
 "@

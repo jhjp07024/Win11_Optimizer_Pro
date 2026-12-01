@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9.3 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.0 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -358,6 +358,44 @@ public class SystemToolsHelper {
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
     public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+    public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    public static bool IsTaskbarVisible() {
+        try {
+            IntPtr h = FindWindow("Shell_TrayWnd", null);
+            if (h == IntPtr.Zero) return false;
+            return IsWindowVisible(h);
+        } catch {
+            return true;
+        }
+    }
+
+    public static bool SetTaskbarCompletelyHidden(bool hide) {
+        try {
+            if (hide) {
+                SetTaskbarAutoHide(true);
+            }
+            int cmd = hide ? 0 : 5; // SW_HIDE : SW_SHOW
+            IntPtr hMain = FindWindow("Shell_TrayWnd", null);
+            if (hMain != IntPtr.Zero) {
+                ShowWindow(hMain, cmd);
+            }
+            IntPtr hSec = IntPtr.Zero;
+            while (true) {
+                hSec = FindWindowEx(IntPtr.Zero, hSec, "Shell_SecondaryTrayWnd", null);
+                if (hSec == IntPtr.Zero) break;
+                ShowWindow(hSec, cmd);
+            }
+            return !IsTaskbarVisible();
+        } catch {
+            return false;
+        }
+    }
 
     public static bool GetTaskbarAutoHide() {
         try {
@@ -838,6 +876,79 @@ public class SystemToolsHelper {
             }
         } catch {}
     }
+
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    public static void AdjustVolume(int delta) {
+        try {
+            byte vk = (delta == 0) ? (byte)0xAD : ((delta > 0) ? (byte)0xAF : (byte)0xAE); // MUTE / VOL_UP / VOL_DOWN
+            int steps = (delta == 0) ? 1 : Math.Min(5, Math.Abs(delta));
+            for (int i = 0; i < steps; i++) {
+                keybd_event(vk, 0, 0, UIntPtr.Zero);
+                keybd_event(vk, 0, 2, UIntPtr.Zero); // KEYEVENTF_KEYUP
+            }
+        } catch {}
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SHQUERYRBINFO {
+        public int cbSize;
+        public long i64Size;
+        public long i64NumItems;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHQueryRecycleBin(string pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHEmptyRecycleBin(IntPtr hwnd, string pszRootPath, uint dwFlags);
+
+    public static long[] GetRecycleBinStats() {
+        try {
+            SHQUERYRBINFO info = new SHQUERYRBINFO();
+            info.cbSize = Marshal.SizeOf(typeof(SHQUERYRBINFO));
+            if (SHQueryRecycleBin(null, ref info) == 0) {
+                return new long[] { info.i64NumItems, info.i64Size };
+            }
+        } catch {}
+        return new long[] { 0, 0 };
+    }
+
+    public static bool EmptyRecycleBinNow() {
+        try {
+            // SHERB_NOCONFIRMATION (0x1) | SHERB_NOPROGRESSUI (0x2)
+            return (SHEmptyRecycleBin(IntPtr.Zero, null, 0x0001 | 0x0002) == 0);
+        } catch {
+            return false;
+        }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+    public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    public static bool SetWindowClickThrough(long hwndVal, bool enable) {
+        try {
+            IntPtr hWnd = new IntPtr(hwndVal);
+            if (hWnd == IntPtr.Zero) return false;
+            int exStyle = GetWindowLong(hWnd, -20); // GWL_EXSTYLE
+            if (enable) {
+                exStyle |= 0x00000020; // WS_EX_TRANSPARENT
+            } else {
+                exStyle &= ~0x00000020;
+            }
+            SetWindowLong(hWnd, -20, exStyle);
+            return true;
+        } catch {
+            return false;
+        }
+    }
 }
 "@
 
@@ -849,7 +960,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v7.9.3.0)"
+        Title="Windows 초기 환경 최적화 (v8.0.0.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1431,7 +1542,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.9.3.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v8.0.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3595,7 +3706,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.9.3.0"
+        $data["AppVersion"]     = "8.0.0.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -4227,6 +4338,7 @@ $window.Add_Closed({
     try { if ($null -ne $SyncHash.HudWindow -and $SyncHash.HudWindow.IsVisible) { $SyncHash.HudWindow.Close() } } catch {}
     try { if ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible) { $SyncHash.DockWindow.Close() } } catch {}
     if (-not $keepAlive) {
+        try { [void][SystemToolsHelper]::SetTaskbarCompletelyHidden($false) } catch {}
         Stop-SiblingOptimizerProcesses
     }
     try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch {}
@@ -4280,7 +4392,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9.3 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v8.0 Pro)"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
     $MainTabControl.Add_SelectionChanged({
@@ -4722,7 +4834,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.9.3.0"
+$script:AppVersion = "8.0.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -10911,22 +11023,25 @@ function Toggle-SystemHudOverlay {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="7" Height="7" Fill="#38BDF8" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                    <TextBlock Text="시스템 실시간 HUD" Foreground="#F8FAFC" FontSize="12" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtHudTitle" Text="실시간 HUD" Foreground="#F8FAFC" FontSize="11.5" FontWeight="Bold" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="BtnHudOpDown" Content="−" Width="20" Height="20" Margin="0,0,2,0"
+                    <Button x:Name="BtnHudOpDown" Content="−" Width="19" Height="20" Margin="0,0,2,0"
                             Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" FontSize="11" FontWeight="Bold" ToolTip="더 투명하게"/>
-                    <Button x:Name="BtnHudOpUp" Content="+" Width="20" Height="20" Margin="0,0,4,0"
+                    <Button x:Name="BtnHudOpUp" Content="+" Width="19" Height="20" Margin="0,0,3,0"
                             Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" FontSize="11" FontWeight="Bold" ToolTip="더 선명하게"/>
-                    <Button x:Name="BtnHudPin" Content="고정" Width="38" Height="20" Margin="0,0,4,0"
-                            Background="#475569" Foreground="White" BorderThickness="0" FontSize="10" FontWeight="Bold" ToolTip="현재 위치에 HUD 고정(드래그 잠금 + 항상 위) 켜기/끄기"/>
+                    <Button x:Name="BtnHudGhost" Content="투과" Width="32" Height="20" Margin="0,0,3,0"
+                            Background="#334155" Foreground="#E2E8F0" BorderThickness="0" FontSize="9.5" FontWeight="Bold" ToolTip="클릭 통과 오버레이 모드 (게임/작업 중 뒤쪽 창 클릭 · Ctrl+Alt+H로 해제)"/>
+                    <Button x:Name="BtnHudPin" Content="고정" Width="34" Height="20" Margin="0,0,3,0"
+                            Background="#475569" Foreground="White" BorderThickness="0" FontSize="9.5" FontWeight="Bold" ToolTip="현재 위치에 HUD 고정(드래그 잠금 + 항상 위) 켜기/끄기"/>
                     <Button x:Name="BtnHudClose" Content="✕" Width="20" Height="20"
                             Background="#991B1B" Foreground="White" BorderThickness="0" FontSize="10" FontWeight="Bold" ToolTip="HUD 닫기"/>
                 </StackPanel>
             </Grid>
 
-            <!-- 현재 날짜 및 시간 (초 단위) -->
-            <Border Background="#801E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,6">
+            <!-- 현재 날짜 및 시간 (초 단위 · 클릭 시 달력 팝업) -->
+            <Border x:Name="BdrHudClock" Background="#801E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,6"
+                    Cursor="Hand" ToolTip="클릭하여 미니 달력 열기 / 닫기">
                 <StackPanel HorizontalAlignment="Center">
                     <TextBlock x:Name="TxtHudDate" Text="0000-00-00 (-)" Foreground="#CBD5E1" FontSize="13.5" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,1"/>
                     <TextBlock x:Name="TxtHudTime" Text="00:00:00" Foreground="#F8FAFC" FontSize="26" FontWeight="Bold" FontFamily="Consolas, Malgun Gothic" HorizontalAlignment="Center"/>
@@ -10964,7 +11079,14 @@ function Toggle-SystemHudOverlay {
                 <TextBlock Text="CPU 사용률" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold"/>
                 <TextBlock x:Name="TxtHudCpu" Text="측정 중..." HorizontalAlignment="Right" Foreground="#38BDF8" FontSize="11.5" FontWeight="Bold"/>
             </Grid>
-            <ProgressBar x:Name="PrgHudCpu" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1E293B" Foreground="#38BDF8" BorderThickness="0" Margin="0,0,0,8"/>
+            <ProgressBar x:Name="PrgHudCpu" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1E293B" Foreground="#38BDF8" BorderThickness="0" Margin="0,0,0,7"/>
+
+            <!-- GPU 사용률 및 온도 -->
+            <Grid Margin="0,0,0,2">
+                <TextBlock Text="GPU 사용률 / 온도" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold"/>
+                <TextBlock x:Name="TxtHudGpu" Text="측정 중..." HorizontalAlignment="Right" Foreground="#A78BFA" FontSize="11" FontWeight="Bold"/>
+            </Grid>
+            <ProgressBar x:Name="PrgHudGpu" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1E293B" Foreground="#A78BFA" BorderThickness="0" Margin="0,0,0,7"/>
 
             <!-- RAM + 미니 정리 버튼 -->
             <Grid Margin="0,0,0,2">
@@ -11058,8 +11180,24 @@ function Toggle-SystemHudOverlay {
         Handle       = $null
     })
 
+    $gpuState = [hashtable]::Synchronized(@{
+        Fetching     = $false
+        Dirty        = $false
+        UsagePct     = -1
+        TempC        = -1
+        Text         = "감지 중..."
+        LastFetchUtc = [DateTime]::MinValue
+        Ps           = $null
+        Handle       = $null
+    })
+
     $ctx = @{
         Win               = $hudWin
+        TxtTitle          = $hudWin.FindName("TxtHudTitle")
+        BtnGhost          = $hudWin.FindName("BtnHudGhost")
+        BdrClock          = $hudWin.FindName("BdrHudClock")
+        CalWin            = $null
+        IsClickThrough    = $false
         TxtDate           = $hudWin.FindName("TxtHudDate")
         TxtTime           = $hudWin.FindName("TxtHudTime")
         TxtWeatherIcon    = $hudWin.FindName("TxtHudWeatherIcon")
@@ -11069,9 +11207,12 @@ function Toggle-SystemHudOverlay {
         BtnWeatherLoc     = $hudWin.FindName("BtnHudWeatherLoc")
         BtnWeatherRefresh = $hudWin.FindName("BtnHudWeatherRefresh")
         WeatherState      = $weatherState
+        GpuState          = $gpuState
         TickCount         = 0
         TxtCpu            = $hudWin.FindName("TxtHudCpu")
-        PrgCpu     = $hudWin.FindName("PrgHudCpu")
+        PrgCpu            = $hudWin.FindName("PrgHudCpu")
+        TxtGpu            = $hudWin.FindName("TxtHudGpu")
+        PrgGpu            = $hudWin.FindName("PrgHudGpu")
         TxtRam     = $hudWin.FindName("TxtHudRam")
         PrgRam     = $hudWin.FindName("PrgHudRam")
         TxtDrvLbl  = $hudWin.FindName("TxtHudDriveLabel")
@@ -11111,6 +11252,258 @@ function Toggle-SystemHudOverlay {
     $ctx.BtnOpenMain.Tag   = $ctx
     $ctx.BtnWeatherLoc.Tag = $ctx
     $ctx.BtnWeatherRefresh.Tag = $ctx
+    $ctx.BtnGhost.Tag      = $ctx
+    $ctx.BdrClock.Tag      = $ctx
+
+    # HUD 시계 클릭 시 다크 글래스 미니 달력 팝업 토글
+    $ctx.BdrClock.Add_MouseEnter({ param($s, $e); $s.BorderBrush = (Get-FrozenBrush "#38BDF8") })
+    $ctx.BdrClock.Add_MouseLeave({ param($s, $e); $s.BorderBrush = (Get-FrozenBrush "#334155") })
+    $ctx.BdrClock.Add_MouseLeftButtonUp({
+        param($s, $e)
+        $e.Handled = $true
+        $c = $s.Tag
+        if ($null -eq $c) { return }
+        if ($null -ne $c.CalWin -and $c.CalWin.IsVisible) {
+            try { $c.CalWin.Close() } catch {}
+            $c.CalWin = $null
+            return
+        }
+
+        [xml]$calXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="HUD 달력"
+        Width="296" SizeToContent="Height" WindowStartupLocation="Manual" Left="-32000" Top="-32000"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize"
+        FontFamily="Malgun Gothic">
+    <Border Background="#F20F172A" BorderBrush="#8838BDF8" BorderThickness="1.3" CornerRadius="12" Padding="12,10" Margin="8">
+        <Border.Effect>
+            <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="5" Opacity="0.6"/>
+        </Border.Effect>
+        <StackPanel>
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="BtnCalPrev" Grid.Column="0" Content="◀" Width="24" Height="24"
+                        Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" FontSize="10" Cursor="Hand"/>
+                <TextBlock x:Name="TxtCalMonth" Grid.Column="1" Text="2026년 12월" Foreground="#F8FAFC" FontSize="14" FontWeight="Bold"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Button x:Name="BtnCalNext" Grid.Column="2" Content="▶" Width="24" Height="24" Margin="0,0,4,0"
+                        Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" FontSize="10" Cursor="Hand"/>
+                <Button x:Name="BtnCalToday" Grid.Column="3" Content="오늘" Height="24" Padding="7,0"
+                        Background="#0369A1" Foreground="White" BorderThickness="0" FontSize="10.5" FontWeight="Bold" Cursor="Hand"/>
+            </Grid>
+            <UniformGrid Columns="7" Margin="0,0,0,4">
+                <TextBlock Text="일" Foreground="#F87171" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                <TextBlock Text="월" Foreground="#94A3B8" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                <TextBlock Text="화" Foreground="#94A3B8" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                <TextBlock Text="수" Foreground="#94A3B8" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                <TextBlock Text="목" Foreground="#94A3B8" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                <TextBlock Text="금" Foreground="#94A3B8" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                <TextBlock Text="토" Foreground="#60A5FA" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+            </UniformGrid>
+            <UniformGrid x:Name="GridCalDays" Columns="7" Rows="6"/>
+            <Border Height="1" Background="#334155" Margin="0,7,0,6"/>
+            <TextBlock x:Name="TxtCalFooter" Text="" Foreground="#94A3B8" FontSize="10.5" HorizontalAlignment="Center"/>
+        </StackPanel>
+    </Border>
+</Window>
+"@
+        $calRdr = New-Object System.Xml.XmlNodeReader $calXaml
+        $calWin = [Windows.Markup.XamlReader]::Load($calRdr)
+
+        $calCtx = @{
+            Win      = $calWin
+            HudCtx   = $c
+            TxtMonth = $calWin.FindName("TxtCalMonth")
+            GridDays = $calWin.FindName("GridCalDays")
+            TxtFoot  = $calWin.FindName("TxtCalFooter")
+            ViewDate = (Get-Date -Day 1).Date
+        }
+        $calWin.Tag = $calCtx
+        $calWin.FindName("BtnCalPrev").Tag  = $calCtx
+        $calWin.FindName("BtnCalNext").Tag  = $calCtx
+        $calWin.FindName("BtnCalToday").Tag = $calCtx
+
+        $renderCal = {
+            param($cc)
+            $today = [DateTime]::Today
+            $vd = $cc.ViewDate
+            $cc.TxtMonth.Text = ("{0}년 {1}월" -f $vd.Year, $vd.Month)
+            $cc.GridDays.Children.Clear()
+
+            $firstDow = [int]$vd.DayOfWeek
+            $startDt  = $vd.AddDays(-$firstDow)
+            for ($i = 0; $i -lt 42; $i++) {
+                $d = $startDt.AddDays($i)
+                $inCur = ($d.Month -eq $vd.Month)
+                $isToday = ($d.Date -eq $today)
+
+                $cell = New-Object System.Windows.Controls.Border
+                $cell.Height = 28
+                $cell.Margin = New-Object System.Windows.Thickness(1.5)
+                $cell.CornerRadius = New-Object System.Windows.CornerRadius(6)
+                if ($isToday) {
+                    $cell.Background = (Get-FrozenBrush "#0284C7")
+                    $cell.BorderBrush = (Get-FrozenBrush "#38BDF8")
+                    $cell.BorderThickness = New-Object System.Windows.Thickness(1)
+                } else {
+                    $cell.Background = [System.Windows.Media.Brushes]::Transparent
+                }
+
+                $tb = New-Object System.Windows.Controls.TextBlock
+                $tb.Text = [string]$d.Day
+                $tb.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+                $tb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+                $tb.FontSize = 11.5
+                if ($isToday) {
+                    $tb.Foreground = [System.Windows.Media.Brushes]::White
+                    $tb.FontWeight = [System.Windows.FontWeights]::Bold
+                } elseif (-not $inCur) {
+                    $tb.Foreground = (Get-FrozenBrush "#475569")
+                } elseif ($d.DayOfWeek -eq [DayOfWeek]::Sunday) {
+                    $tb.Foreground = (Get-FrozenBrush "#F87171")
+                    $tb.FontWeight = [System.Windows.FontWeights]::SemiBold
+                } elseif ($d.DayOfWeek -eq [DayOfWeek]::Saturday) {
+                    $tb.Foreground = (Get-FrozenBrush "#60A5FA")
+                    $tb.FontWeight = [System.Windows.FontWeights]::SemiBold
+                } else {
+                    $tb.Foreground = (Get-FrozenBrush "#E2E8F0")
+                }
+                $cell.Child = $tb
+                [void]$cc.GridDays.Children.Add($cell)
+            }
+            $dowKor = @("일","월","화","수","목","금","토")[[int]$today.DayOfWeek]
+            $wkNum = [System.Globalization.CultureInfo]::InvariantCulture.Calendar.GetWeekOfYear($today, [System.Globalization.CalendarWeekRule]::FirstFourDayWeek, [DayOfWeek]::Monday)
+            $cc.TxtFoot.Text = ("오늘: {0}년 {1}월 {2}일 ({3})  ·  {4}주차" -f $today.Year, $today.Month, $today.Day, $dowKor, $wkNum)
+        }
+        $calCtx.RenderFn = $renderCal
+
+        $calWin.FindName("BtnCalPrev").Add_Click({ param($bs, $be); $bs.Tag.ViewDate = $bs.Tag.ViewDate.AddMonths(-1); & $bs.Tag.RenderFn $bs.Tag })
+        $calWin.FindName("BtnCalNext").Add_Click({ param($bs, $be); $bs.Tag.ViewDate = $bs.Tag.ViewDate.AddMonths(1);  & $bs.Tag.RenderFn $bs.Tag })
+        $calWin.FindName("BtnCalToday").Add_Click({ param($bs, $be); $t = [DateTime]::Today; $bs.Tag.ViewDate = (New-Object DateTime($t.Year, $t.Month, 1)); & $bs.Tag.RenderFn $bs.Tag })
+        $calWin.Add_KeyDown({ param($ws, $we); if ($we.Key -eq [System.Windows.Input.Key]::Escape) { $ws.Close() } })
+        $calWin.Add_Deactivated({ param($ws, $we); try { $ws.Close() } catch {} })
+        $calWin.Add_Closed({ param($ws, $we); if ($null -ne $ws.Tag -and $null -ne $ws.Tag.HudCtx) { $ws.Tag.HudCtx.CalWin = $null } })
+        $calWin.Add_ContentRendered({
+            param($ws, $we)
+            try {
+                $hc = $ws.Tag.HudCtx
+                $wa = [System.Windows.SystemParameters]::WorkArea
+                $leftPos = $hc.Win.Left - $ws.ActualWidth - 4
+                if ($leftPos -lt ($wa.Left + 6)) { $leftPos = $hc.Win.Left + $hc.Win.ActualWidth + 4 }
+                $leftPos = [Math]::Max($wa.Left + 6, [Math]::Min($wa.Right - $ws.ActualWidth - 6, $leftPos))
+                $topPos  = [Math]::Max($wa.Top + 6, [Math]::Min($wa.Bottom - $ws.ActualHeight - 6, $hc.Win.Top))
+                $ws.Left = $leftPos
+                $ws.Top  = $topPos
+            } catch {}
+        })
+
+        & $renderCal $calCtx
+        $c.CalWin = $calWin
+        $calWin.Show()
+        try { $calWin.Activate() | Out-Null } catch {}
+    })
+
+    # 클릭 통과(WS_EX_TRANSPARENT) 모드 토글 함수 (Ctrl + Alt + H 전역 단축키 & 투과 버튼 공용)
+    $toggleClickThroughFn = {
+        param($c)
+        if ($null -eq $c -or $null -eq $c.Win) { return }
+        try {
+            $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($c.Win)).Handle.ToInt64()
+            if ($hwnd -eq 0) { return }
+            $c.IsClickThrough = (-not $c.IsClickThrough)
+            [void][SystemToolsHelper]::SetWindowClickThrough($hwnd, $c.IsClickThrough)
+            if ($c.IsClickThrough) {
+                $c.BtnGhost.Content = "투과됨"
+                $c.BtnGhost.Background = (Get-FrozenBrush "#7C3AED")
+                if ($null -ne $c.TxtTitle) { $c.TxtTitle.Text = "투과 중 (Ctrl+Alt+H)" }
+                if ($null -ne $c.RootBorder) { $c.RootBorder.BorderBrush = (Get-FrozenBrush "#88A78BFA") }
+            } else {
+                $c.BtnGhost.Content = "투과"
+                $c.BtnGhost.Background = (Get-FrozenBrush "#334155")
+                if ($null -ne $c.TxtTitle) { $c.TxtTitle.Text = "실시간 HUD" }
+                if ($null -ne $c.RootBorder) { $c.RootBorder.BorderBrush = (Get-FrozenBrush $(if ($c.IsLocked) { "#FF38BDF8" } else { "#8838BDF8" })) }
+            }
+        } catch {}
+    }
+    $ctx.ToggleClickThroughFn = $toggleClickThroughFn
+    $ctx.BtnGhost.Add_Click({
+        param($s, $e)
+        $c = $s.Tag
+        if ($null -ne $c -and $null -ne $c.ToggleClickThroughFn) { & $c.ToggleClickThroughFn $c }
+    })
+
+    # GPU 사용률 및 온도 비동기 조회 함수 (NVIDIA nvidia-smi 우선 -> Windows GPU 3D 엔진 카운터 폴백)
+    $fetchGpuFn = {
+        param($gs)
+        if ($null -eq $gs -or $gs.Fetching) { return }
+        $gs.Fetching = $true
+        $gs.LastFetchUtc = [DateTime]::UtcNow
+        try {
+            if ($null -ne $gs.Ps) {
+                try { $gs.Ps.Dispose() } catch {}
+                $gs.Ps = $null; $gs.Handle = $null
+            }
+            $ps = [PowerShell]::Create()
+            $null = $ps.AddScript({
+                param($st)
+                try {
+                    $uPct = -1; $tC = -1
+                    $nvCmd = Get-Command "nvidia-smi.exe" -ErrorAction SilentlyContinue
+                    $nvPath = if ($null -ne $nvCmd) { $nvCmd.Source } elseif (Test-Path "$env:SystemRoot\System32\nvidia-smi.exe") { "$env:SystemRoot\System32\nvidia-smi.exe" } else { $null }
+                    if ($null -ne $nvPath) {
+                        $psi = New-Object System.Diagnostics.ProcessStartInfo
+                        $psi.FileName = $nvPath
+                        $psi.Arguments = "--query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits"
+                        $psi.RedirectStandardOutput = $true
+                        $psi.UseShellExecute = $false
+                        $psi.CreateNoWindow = $true
+                        $p = [System.Diagnostics.Process]::Start($psi)
+                        $out = $p.StandardOutput.ReadToEnd()
+                        $p.WaitForExit(1500) | Out-Null
+                        if (-not [string]::IsNullOrWhiteSpace($out)) {
+                            $firstLine = ($out -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 } | Select-Object -First 1)
+                            $parts = $firstLine -split ','
+                            if ($parts.Count -ge 2) {
+                                $uPct = [int][Math]::Min(100, [Math]::Max(0, [int]$parts[0].Trim()))
+                                $tC   = [int]$parts[1].Trim()
+                            }
+                        }
+                    }
+                    if ($uPct -lt 0) {
+                        try {
+                            $ctr = Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage' -ErrorAction Stop
+                            $sum = ($ctr.CounterSamples | Measure-Object -Property CookedValue -Sum).Sum
+                            $uPct = [int][Math]::Min(100, [Math]::Max(0, [Math]::Round($sum)))
+                        } catch {}
+                    }
+                    $st.UsagePct = $uPct
+                    $st.TempC    = $tC
+                    if ($uPct -ge 0 -and $tC -gt 0) {
+                        $st.Text = "${uPct}%  ·  ${tC}°C"
+                    } elseif ($uPct -ge 0) {
+                        $st.Text = "${uPct}%"
+                    } else {
+                        $st.Text = "지원 안됨"
+                    }
+                } catch {} finally {
+                    $st.Dirty    = $true
+                    $st.Fetching = $false
+                }
+            }).AddArgument($gs)
+            $gs.Ps     = $ps
+            $gs.Handle = $ps.BeginInvoke()
+        } catch {
+            $gs.Fetching = $false
+        }
+    }
+    $ctx.FetchGpuFn = $fetchGpuFn
 
     # 현재 지역 날씨 비동기 조회 함수 (사용자 지정 지역 우선 -> ip-api + Open-Meteo -> wttr.in 폴백)
     $fetchWeatherFn = {
@@ -11560,6 +11953,28 @@ function Toggle-SystemHudOverlay {
                 }
             }
 
+            # 비동기 GPU 사용률/온도 UI 반영 & 3초 주기 갱신
+            if ($null -ne $c.GpuState) {
+                if ($c.GpuState.Dirty) {
+                    $c.GpuState.Dirty = $false
+                    if ($null -ne $c.TxtGpu) { $c.TxtGpu.Text = [string]$c.GpuState.Text }
+                    $gu = [int]$c.GpuState.UsagePct
+                    $gt = [int]$c.GpuState.TempC
+                    if ($null -ne $c.PrgGpu) { $c.PrgGpu.Value = if ($gu -ge 0) { $gu } else { 0 } }
+                    $gpuHex = if ($gt -ge 85 -or $gu -ge 90) { "#EF4444" } elseif ($gt -ge 75 -or $gu -ge 70) { "#F59E0B" } else { "#A78BFA" }
+                    $gpuBrush = Get-FrozenBrush $gpuHex
+                    if ($null -ne $c.TxtGpu) { $c.TxtGpu.Foreground = $gpuBrush }
+                    if ($null -ne $c.PrgGpu) { $c.PrgGpu.Foreground = $gpuBrush }
+                    if ($null -ne $c.GpuState.Ps -and $null -ne $c.GpuState.Handle -and $c.GpuState.Handle.IsCompleted) {
+                        try { $c.GpuState.Ps.EndInvoke($c.GpuState.Handle) | Out-Null } catch {}
+                        try { $c.GpuState.Ps.Dispose() } catch {}
+                        $c.GpuState.Ps = $null; $c.GpuState.Handle = $null
+                    }
+                } elseif ((-not $c.GpuState.Fetching) -and $null -ne $c.FetchGpuFn -and (([DateTime]::UtcNow - $c.GpuState.LastFetchUtc).TotalSeconds -ge 3.0)) {
+                    & $c.FetchGpuFn $c.GpuState
+                }
+            }
+
             if (-not $ForceFull) {
                 $c.TickCount = ($c.TickCount + 1) % 3
                 if ($c.TickCount -ne 0) { return }
@@ -11688,11 +12103,21 @@ function Toggle-SystemHudOverlay {
         try {
             $c = $s.Tag
             if ($null -ne $c -and $null -ne $c.Timer) { $c.Timer.Stop() }
+            if ($null -ne $c -and $null -ne $c.CalWin) { try { $c.CalWin.Close() } catch {}; $c.CalWin = $null }
             if ($null -ne $c -and $null -ne $c.WeatherState -and $null -ne $c.WeatherState.Ps) {
                 try { $c.WeatherState.Ps.Stop() } catch {}
                 try { $c.WeatherState.Ps.Dispose() } catch {}
                 $c.WeatherState.Ps = $null
             }
+            if ($null -ne $c -and $null -ne $c.GpuState -and $null -ne $c.GpuState.Ps) {
+                try { $c.GpuState.Ps.Stop() } catch {}
+                try { $c.GpuState.Ps.Dispose() } catch {}
+                $c.GpuState.Ps = $null
+            }
+            try {
+                $hh = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle
+                if ($hh -ne [IntPtr]::Zero) { [void][SystemToolsHelper]::UnregisterHotKey($hh, 9002) }
+            } catch {}
             if ($null -ne $c -and $null -ne $c.SyncHash) {
                 $c.SyncHash.HudWindow = $null
                 $c.SyncHash.HudTimer  = $null
@@ -11707,9 +12132,35 @@ function Toggle-SystemHudOverlay {
         } catch {}
     })
 
+    $hudWin.Add_SourceInitialized({
+        param($s, $e)
+        try {
+            $hh = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle
+            if ($hh -ne [IntPtr]::Zero) {
+                # Ctrl + Alt + H 전역 단축키 등록 (클릭 통과 모드 토글)
+                [void][SystemToolsHelper]::RegisterHotKey($hh, 9002, 0x0003, 0x48)
+                $hSrc = [System.Windows.Interop.HwndSource]::FromHwnd($hh)
+                if ($null -ne $hSrc) {
+                    $hSrc.AddHook([System.Windows.Interop.HwndSourceHook]{
+                        param($hwnd, $msg, $wParam, $lParam, [ref]$handled)
+                        if ($msg -eq 0x0312 -and $wParam.ToInt32() -eq 9002) {
+                            if ($null -ne $SyncHash.HudWindow -and $null -ne $SyncHash.HudWindow.Tag) {
+                                $hc = $SyncHash.HudWindow.Tag
+                                if ($null -ne $hc.ToggleClickThroughFn) { & $hc.ToggleClickThroughFn $hc }
+                            }
+                            $handled = $true
+                        }
+                        return [IntPtr]::Zero
+                    })
+                }
+            }
+        } catch {}
+    })
+
     $SyncHash.HudWindow = $hudWin
     $SyncHash.HudTimer  = $hudTimer
     & $fetchWeatherFn $weatherState
+    & $fetchGpuFn $gpuState
     & $updateHudFn $ctx $true
     $hudTimer.Start()
     if ($ModalMode) {
@@ -11778,7 +12229,7 @@ function Save-DockItems($items) {
 }
 
 function Load-DockSettings {
-    $res = @{ AutoHide = $true; AutoHideDelaySec = 1.5 }
+    $res = @{ AutoHide = $true; AutoHideDelaySec = 1.5; HideTaskbarCompletely = $false }
     try {
         $sp = Join-Path $ScriptDir "dock_settings.json"
         if (Test-Path -LiteralPath $sp) {
@@ -11789,16 +12240,19 @@ function Load-DockSettings {
                 if ($null -ne $obj.AutoHideDelaySec -and [double]$obj.AutoHideDelaySec -ge 0.5 -and [double]$obj.AutoHideDelaySec -le 30.0) {
                     $res.AutoHideDelaySec = [double]$obj.AutoHideDelaySec
                 }
+                if ($null -ne $obj.HideTaskbarCompletely) {
+                    $res.HideTaskbarCompletely = [bool]$obj.HideTaskbarCompletely
+                }
             }
         }
     } catch {}
     return $res
 }
 
-function Save-DockSettings([bool]$AutoHide, [double]$DelaySec = 1.5) {
+function Save-DockSettings([bool]$AutoHide, [double]$DelaySec = 1.5, [bool]$HideTaskbarCompletely = $false) {
     try {
         $sp = Join-Path $ScriptDir "dock_settings.json"
-        $json = ([PSCustomObject]@{ AutoHide = $AutoHide; AutoHideDelaySec = $DelaySec } | ConvertTo-Json -Compress)
+        $json = ([PSCustomObject]@{ AutoHide = $AutoHide; AutoHideDelaySec = $DelaySec; HideTaskbarCompletely = $HideTaskbarCompletely } | ConvertTo-Json -Compress)
         [System.IO.File]::WriteAllText($sp, $json, (New-Object System.Text.UTF8Encoding($false)))
     } catch {}
 }
@@ -12394,6 +12848,226 @@ function Show-DockAppPicker {
     $pDlg.ShowDialog() | Out-Null
 }
 
+function Show-DockSpotlightLauncher {
+    param($DockCtx)
+    if ($null -ne $SyncHash.SpotlightWin -and $SyncHash.SpotlightWin.IsVisible) {
+        try { $SyncHash.SpotlightWin.Close() } catch {}
+        $SyncHash.SpotlightWin = $null
+        return
+    }
+
+    [xml]$spotXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="빠른 실행 (Spotlight)"
+        Width="560" SizeToContent="Height" MaxHeight="480"
+        WindowStartupLocation="Manual"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize"
+        FontFamily="Malgun Gothic">
+    <Border Background="#F50F172A" BorderBrush="#8838BDF8" BorderThickness="1.4" CornerRadius="14" Padding="14,12" Margin="10">
+        <Border.Effect>
+            <DropShadowEffect Color="#000000" BlurRadius="24" ShadowDepth="6" Opacity="0.65"/>
+        </Border.Effect>
+        <StackPanel>
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="🔍" FontSize="18" VerticalAlignment="Center" Margin="2,0,10,0"/>
+                <TextBox x:Name="TxtSpotQuery" Grid.Column="1" Height="34" FontSize="15.5" FontWeight="SemiBold"
+                         Background="#1E293B" Foreground="#F8FAFC" CaretBrush="#38BDF8"
+                         BorderBrush="#334155" BorderThickness="1" Padding="10,5" VerticalContentAlignment="Center"/>
+                <TextBlock Grid.Column="2" Text="Alt+Space" Foreground="#64748B" FontSize="10.5" FontWeight="Bold"
+                           VerticalAlignment="Center" Margin="8,0,2,0"/>
+            </Grid>
+            <TextBlock x:Name="TxtSpotHint" Text="앱 이름 · Windows 도구 · 수식(예: 1280*1.1) 입력  |  Enter: 일반 실행 · Ctrl+Enter: 관리자 실행 · Esc: 닫기"
+                       Foreground="#94A3B8" FontSize="10.5" Margin="2,0,2,6"/>
+            <ListBox x:Name="LstSpotResults" MaxHeight="310" Background="#162033" Foreground="#F1F5F9"
+                     BorderBrush="#334155" BorderThickness="1" FontSize="12.5" Padding="3"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+        </StackPanel>
+    </Border>
+</Window>
+"@
+
+    $spRdr = New-Object System.Xml.XmlNodeReader $spotXaml
+    $spWin = [Windows.Markup.XamlReader]::Load($spRdr)
+
+    try {
+        $wa = [System.Windows.SystemParameters]::WorkArea
+        $spWin.Left = $wa.Left + [Math]::Max(8, [Math]::Floor(($wa.Width - $spWin.Width) / 2))
+        $spWin.Top  = $wa.Top + [Math]::Max(24, [Math]::Floor($wa.Height * 0.16))
+    } catch {}
+
+    # 설치된 앱 목록 캐시 (최초 1회 스캔 후 즉시 재사용)
+    if ($null -eq $SyncHash.SpotlightCache -or $SyncHash.SpotlightCache.Count -eq 0) {
+        $allCands = New-Object System.Collections.ArrayList
+        foreach ($qItem in @(
+            @{ Name = "Windows 설정";      Path = "ms-settings:";             Type = "시스템"; IsUri = $true },
+            @{ Name = "제어판";            Path = "control.exe";              Type = "시스템"; IsUri = $false },
+            @{ Name = "장치 관리자";       Path = "devmgmt.msc";              Type = "시스템"; IsUri = $false },
+            @{ Name = "디스크 관리";       Path = "diskmgmt.msc";             Type = "시스템"; IsUri = $false },
+            @{ Name = "서비스 관리";       Path = "services.msc";             Type = "시스템"; IsUri = $false },
+            @{ Name = "작업 관리자";       Path = "$env:SystemRoot\System32\Taskmgr.exe"; Type = "시스템"; IsUri = $false },
+            @{ Name = "PowerShell";        Path = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"; Type = "도구"; IsUri = $false },
+            @{ Name = "명령 프롬프트 (CMD)"; Path = "$env:SystemRoot\System32\cmd.exe"; Type = "도구"; IsUri = $false },
+            @{ Name = "그림판";            Path = "mspaint.exe";              Type = "도구"; IsUri = $false },
+            @{ Name = "캡처 도구";         Path = "ms-screenclip:";           Type = "도구"; IsUri = $true },
+            @{ Name = "휴지통 열기";       Path = "shell:RecycleBinFolder";   Type = "시스템"; IsUri = $true }
+        )) {
+            [void]$allCands.Add([PSCustomObject]@{
+                Display = "[$($qItem.Type)]  $($qItem.Name)"
+                Name    = $qItem.Name
+                Path    = $qItem.Path
+                IsUri   = $qItem.IsUri
+                IsCalc  = $false
+            })
+        }
+        foreach ($app in @(Get-InstalledDockCandidates)) {
+            [void]$allCands.Add([PSCustomObject]@{
+                Display = "[$($app.Type)]  $($app.Name)"
+                Name    = [string]$app.Name
+                Path    = [string]$app.Path
+                IsUri   = $false
+                IsCalc  = $false
+            })
+        }
+        $SyncHash.SpotlightCache = @($allCands.ToArray())
+    }
+
+    $txtQ = $spWin.FindName("TxtSpotQuery")
+    $lstR = $spWin.FindName("LstSpotResults")
+    $lstR.DisplayMemberPath = "Display"
+
+    $spCtx = @{
+        Win     = $spWin
+        DockCtx = $DockCtx
+        TxtQ    = $txtQ
+        LstR    = $lstR
+        Items   = $SyncHash.SpotlightCache
+        SyncHash = $SyncHash
+    }
+    $spWin.Tag = $spCtx
+    $txtQ.Tag  = $spCtx
+    $lstR.Tag  = $spCtx
+
+    $filterSpot = {
+        param($sc)
+        $q = $sc.TxtQ.Text.Trim()
+        $sc.LstR.Items.Clear()
+
+        # 수식 계산기 지원 (예: 1280*1.1 또는 =25000/12)
+        $expr = $q.TrimStart('=').Trim()
+        if ($expr -match '^[\d\s\+\-\*\/\(\)\.]+$' -and $expr -match '[\+\-\*\/]') {
+            try {
+                $dt = New-Object System.Data.DataTable
+                $val = $dt.Compute($expr, $null)
+                if ($null -ne $val) {
+                    $valStr = [string]$val
+                    [void]$sc.LstR.Items.Add([PSCustomObject]@{
+                        Display = "[계산 결과]  $expr  =  $valStr   (Enter: 클립보드 복사)"
+                        Name    = $valStr
+                        Path    = $valStr
+                        IsUri   = $false
+                        IsCalc  = $true
+                    })
+                }
+            } catch {}
+        }
+
+        $cnt = 0
+        foreach ($it in $sc.Items) {
+            if ([string]::IsNullOrWhiteSpace($q) -or $it.Name.IndexOf($q, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or $it.Path.IndexOf($q, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                [void]$sc.LstR.Items.Add($it)
+                $cnt++
+                if ($cnt -ge 18) { break }
+            }
+        }
+        if ($sc.LstR.Items.Count -gt 0) { $sc.LstR.SelectedIndex = 0 }
+    }
+    $spCtx.FilterFn = $filterSpot
+
+    $execSpot = {
+        param($sc, [bool]$asAdmin = $false)
+        $sel = $sc.LstR.SelectedItem
+        if ($null -eq $sel) { return }
+        try {
+            if ($sel.IsCalc) {
+                [System.Windows.Clipboard]::SetText([string]$sel.Path)
+                $sc.Win.Close()
+                return
+            }
+            $p = [string]$sel.Path
+            if ($sel.IsUri -or $p -match '^(ms-|shell:)' -or ($p -notmatch '[\\/]')) {
+                if ($asAdmin) { Start-Process -FilePath $p -Verb RunAs } else { Start-Process -FilePath "explorer.exe" -ArgumentList ('"' + $p + '"') }
+            } elseif ($asAdmin) {
+                Start-DockAppAdmin $p
+            } else {
+                Start-DockAppNormal $p
+            }
+            $sc.Win.Close()
+        } catch {
+            try { Start-Process -FilePath ([string]$sel.Path) } catch {}
+            try { $sc.Win.Close() } catch {}
+        }
+    }
+    $spCtx.ExecFn = $execSpot
+
+    $txtQ.Add_TextChanged({ param($s, $e); & $s.Tag.FilterFn $s.Tag })
+    $txtQ.Add_PreviewKeyDown({
+        param($s, $e)
+        $sc = $s.Tag
+        if ($e.Key -eq [System.Windows.Input.Key]::Escape) {
+            $sc.Win.Close(); $e.Handled = $true
+        } elseif ($e.Key -eq [System.Windows.Input.Key]::Down) {
+            if ($sc.LstR.Items.Count -gt 0) {
+                $sc.LstR.SelectedIndex = [Math]::Min($sc.LstR.Items.Count - 1, $sc.LstR.SelectedIndex + 1)
+                $sc.LstR.ScrollIntoView($sc.LstR.SelectedItem)
+            }
+            $e.Handled = $true
+        } elseif ($e.Key -eq [System.Windows.Input.Key]::Up) {
+            if ($sc.LstR.Items.Count -gt 0) {
+                $sc.LstR.SelectedIndex = [Math]::Max(0, $sc.LstR.SelectedIndex - 1)
+                $sc.LstR.ScrollIntoView($sc.LstR.SelectedItem)
+            }
+            $e.Handled = $true
+        } elseif ($e.Key -eq [System.Windows.Input.Key]::Enter) {
+            $isCtrl = (([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -ne 0)
+            & $sc.ExecFn $sc $isCtrl
+            $e.Handled = $true
+        }
+    })
+    $lstR.Add_MouseDoubleClick({
+        param($s, $e)
+        $isCtrl = (([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -ne 0)
+        & $s.Tag.ExecFn $s.Tag $isCtrl
+    })
+    $spWin.Add_Deactivated({ param($s, $e); try { $s.Close() } catch {} })
+    $spWin.Add_Closed({
+        param($s, $e)
+        try {
+            $sc = $s.Tag
+            if ($null -ne $sc -and $null -ne $sc.SyncHash) { $sc.SyncHash.SpotlightWin = $null }
+            if ($null -ne $sc -and $null -ne $sc.DockCtx) {
+                $sc.DockCtx.DialogOpen = $false
+                $sc.DockCtx.LastActiveUtc = [DateTime]::UtcNow
+            }
+        } catch {}
+    })
+
+    if ($null -ne $DockCtx) {
+        $DockCtx.DialogOpen = $true
+        $DockCtx.LastActiveUtc = [DateTime]::UtcNow
+    }
+    $SyncHash.SpotlightWin = $spWin
+    & $filterSpot $spCtx
+    $spWin.Show()
+    try { $spWin.Activate() | Out-Null; $txtQ.Focus() | Out-Null } catch {}
+}
+
 function Test-AutoDockScheduled {
     try {
         $t = Get-ScheduledTask -TaskName "Win11_Optimizer_AutoDock" -ErrorAction SilentlyContinue
@@ -12477,7 +13151,44 @@ function Toggle-AppDockOverlay {
                            VerticalAlignment="Center" Margin="8,4" Visibility="Collapsed"/>
                 <Border x:Name="SepDockRunning" Width="1.2" Height="32" Background="#475569" Margin="6,0,6,0" CornerRadius="1" Visibility="Collapsed"/>
                 <StackPanel x:Name="PnlDockRunning" Orientation="Horizontal" VerticalAlignment="Center"/>
-                <Border Width="1.2" Height="36" Background="#475569" Margin="8,0,8,0" CornerRadius="1"/>
+                <Border Width="1.2" Height="36" Background="#475569" Margin="8,0,6,0" CornerRadius="1"/>
+                <Border x:Name="SlotDockSearch" Background="Transparent" Padding="3,0,4,0">
+                    <Button x:Name="BtnDockSearch" Content="🔍" Width="44" Height="44"
+                            Background="#0F766E" Foreground="White" BorderBrush="#2DD4BF" BorderThickness="1"
+                            FontSize="17" FontWeight="Bold" Cursor="Hand" ToolTip="Spotlight 빠른 앱 검색 · 계산기 (Alt + Space)">
+                        <Button.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="ScDockSearch" ScaleX="1" ScaleY="1"/>
+                                <TranslateTransform x:Name="TrDockSearch" Y="0"/>
+                            </TransformGroup>
+                        </Button.RenderTransform>
+                    </Button>
+                </Border>
+                <Border x:Name="SlotDockVolume" Background="Transparent" Padding="3,0,4,0">
+                    <Button x:Name="BtnDockVolume" Content="🔊" Width="44" Height="44"
+                            Background="#1E3A8A" Foreground="White" BorderBrush="#60A5FA" BorderThickness="1"
+                            FontSize="17" FontWeight="Bold" Cursor="Hand" ToolTip="볼륨 제어 (마우스 휠: 음량 조절 · 좌클릭: 음소거 · 우클릭: 볼륨 믹서)">
+                        <Button.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="ScDockVolume" ScaleX="1" ScaleY="1"/>
+                                <TranslateTransform x:Name="TrDockVolume" Y="0"/>
+                            </TransformGroup>
+                        </Button.RenderTransform>
+                    </Button>
+                </Border>
+                <Border x:Name="SlotDockTrash" Background="Transparent" Padding="3,0,4,0">
+                    <Button x:Name="BtnDockTrash" Content="🗑" Width="44" Height="44"
+                            Background="#334155" Foreground="#E2E8F0" BorderBrush="#64748B" BorderThickness="1"
+                            FontSize="17" FontWeight="Bold" Cursor="Hand" ToolTip="휴지통 (좌클릭: 열기 · 우클릭: 비우기)">
+                        <Button.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="ScDockTrash" ScaleX="1" ScaleY="1"/>
+                                <TranslateTransform x:Name="TrDockTrash" Y="0"/>
+                            </TransformGroup>
+                        </Button.RenderTransform>
+                    </Button>
+                </Border>
+                <Border Width="1.2" Height="32" Background="#334155" Margin="4,0,4,0" CornerRadius="1"/>
                 <Border x:Name="SlotDockOpenMain" Background="Transparent" Padding="3,0,4,0">
                     <Button x:Name="BtnDockOpenMain" Content="⚙" Width="44" Height="44"
                             Background="#4F46E5" Foreground="White" BorderBrush="#818CF8" BorderThickness="1"
@@ -12563,6 +13274,18 @@ function Toggle-AppDockOverlay {
         PanelRunning = $dWin.FindName("PnlDockRunning")
         LastRunningSig = ""
         EmptyHint  = $dWin.FindName("TxtDockEmptyHint")
+        SlotSearch   = $dWin.FindName("SlotDockSearch")
+        SlotVolume   = $dWin.FindName("SlotDockVolume")
+        SlotTrash    = $dWin.FindName("SlotDockTrash")
+        BtnSearch    = $dWin.FindName("BtnDockSearch")
+        BtnVolume    = $dWin.FindName("BtnDockVolume")
+        BtnTrash     = $dWin.FindName("BtnDockTrash")
+        ScSearch     = $dWin.FindName("ScDockSearch")
+        TrSearch     = $dWin.FindName("TrDockSearch")
+        ScVolume     = $dWin.FindName("ScDockVolume")
+        TrVolume     = $dWin.FindName("TrDockVolume")
+        ScTrash      = $dWin.FindName("ScDockTrash")
+        TrTrash      = $dWin.FindName("TrDockTrash")
         SlotOpenMain = $dWin.FindName("SlotDockOpenMain")
         SlotTaskMgr  = $dWin.FindName("SlotDockTaskMgr")
         SlotReboot   = $dWin.FindName("SlotDockReboot")
@@ -12584,8 +13307,9 @@ function Toggle-AppDockOverlay {
         SyncHash   = $SyncHash
         ScriptDir  = $ScriptDir
         ModalMode  = [bool]$ModalMode
-        AutoHide         = [bool]$dockCfg.AutoHide
-        AutoHideDelaySec = [double]$dockCfg.AutoHideDelaySec
+        AutoHide              = [bool]$dockCfg.AutoHide
+        AutoHideDelaySec      = [double]$dockCfg.AutoHideDelaySec
+        HideTaskbarCompletely = [bool]$dockCfg.HideTaskbarCompletely
         IsHidden         = $false
         MenuOpen         = $false
         SwitcherOpen      = $false
@@ -12620,20 +13344,29 @@ function Toggle-AppDockOverlay {
     }
 
     # 기본 내장 메인 창 / 작업 관리자 / PC 재부팅 / PC 종료 버튼 호버 애니메이션 및 클릭 핸들러
+    $dCtx.BtnSearch.RenderTransformOrigin   = New-Object System.Windows.Point(0.5, 0.9)
+    $dCtx.BtnVolume.RenderTransformOrigin   = New-Object System.Windows.Point(0.5, 0.9)
+    $dCtx.BtnTrash.RenderTransformOrigin    = New-Object System.Windows.Point(0.5, 0.9)
     $dCtx.BtnOpenMain.RenderTransformOrigin = New-Object System.Windows.Point(0.5, 0.9)
     $dCtx.BtnTaskMgr.RenderTransformOrigin  = New-Object System.Windows.Point(0.5, 0.9)
     $dCtx.BtnReboot.RenderTransformOrigin   = New-Object System.Windows.Point(0.5, 0.9)
     $dCtx.BtnShut.RenderTransformOrigin     = New-Object System.Windows.Point(0.5, 0.9)
-    $tagOpenMain = @{ Ctx = $dCtx; Scale = $dCtx.ScOpenMain; Trans = $dCtx.TrOpenMain; Label = "메인 창 열기" }
-    $tagTaskMgr  = @{ Ctx = $dCtx; Scale = $dCtx.ScTaskMgr;  Trans = $dCtx.TrTaskMgr;  Label = "작업 관리자" }
-    $tagReboot   = @{ Ctx = $dCtx; Scale = $dCtx.ScReboot;   Trans = $dCtx.TrReboot;   Label = "PC 재부팅" }
-    $tagShut     = @{ Ctx = $dCtx; Scale = $dCtx.ScShut;     Trans = $dCtx.TrShut;     Label = "PC 종료" }
+    $tagSearch   = @{ Ctx = $dCtx; Scale = $dCtx.ScSearch;   Trans = $dCtx.TrSearch;   Label = "빠른 검색 (Alt+Space)"; Kind = "Search" }
+    $tagVolume   = @{ Ctx = $dCtx; Scale = $dCtx.ScVolume;   Trans = $dCtx.TrVolume;   Label = "볼륨 (휠: 조절 · 클릭: 음소거)"; Kind = "Volume" }
+    $tagTrash    = @{ Ctx = $dCtx; Scale = $dCtx.ScTrash;    Trans = $dCtx.TrTrash;    Label = "휴지통"; Kind = "Trash" }
+    $tagOpenMain = @{ Ctx = $dCtx; Scale = $dCtx.ScOpenMain; Trans = $dCtx.TrOpenMain; Label = "메인 창 열기"; Kind = "Sys" }
+    $tagTaskMgr  = @{ Ctx = $dCtx; Scale = $dCtx.ScTaskMgr;  Trans = $dCtx.TrTaskMgr;  Label = "작업 관리자"; Kind = "Sys" }
+    $tagReboot   = @{ Ctx = $dCtx; Scale = $dCtx.ScReboot;   Trans = $dCtx.TrReboot;   Label = "PC 재부팅"; Kind = "Sys" }
+    $tagShut     = @{ Ctx = $dCtx; Scale = $dCtx.ScShut;     Trans = $dCtx.TrShut;     Label = "PC 종료"; Kind = "Sys" }
+    $dCtx.BtnSearch.Tag    = $tagSearch;   $dCtx.SlotSearch.Tag   = $tagSearch
+    $dCtx.BtnVolume.Tag    = $tagVolume;   $dCtx.SlotVolume.Tag   = $tagVolume
+    $dCtx.BtnTrash.Tag     = $tagTrash;    $dCtx.SlotTrash.Tag    = $tagTrash
     $dCtx.BtnOpenMain.Tag  = $tagOpenMain; $dCtx.SlotOpenMain.Tag = $tagOpenMain
     $dCtx.BtnTaskMgr.Tag   = $tagTaskMgr;  $dCtx.SlotTaskMgr.Tag  = $tagTaskMgr
     $dCtx.BtnReboot.Tag    = $tagReboot;   $dCtx.SlotReboot.Tag   = $tagReboot
     $dCtx.BtnShut.Tag      = $tagShut;     $dCtx.SlotShut.Tag     = $tagShut
-    # 변형되지 않는 고정 외곽 Border 슬롯에 호버 이벤트를 연결해 우측 시스템 버튼 경계 진동 방지
-    foreach ($sysSlot in @($dCtx.SlotOpenMain, $dCtx.SlotTaskMgr, $dCtx.SlotReboot, $dCtx.SlotShut)) {
+    # 변형되지 않는 고정 외곽 Border 슬롯에 호버 이벤트를 연결해 우측 시스템/유틸 버튼 경계 진동 방지
+    foreach ($sysSlot in @($dCtx.SlotSearch, $dCtx.SlotVolume, $dCtx.SlotTrash, $dCtx.SlotOpenMain, $dCtx.SlotTaskMgr, $dCtx.SlotReboot, $dCtx.SlotShut)) {
         $sysSlot.Add_MouseEnter({
             param($s, $e)
             try {
@@ -12646,7 +13379,17 @@ function Toggle-AppDockOverlay {
                 $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $aSx)
                 $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $aSy)
                 $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $aTy)
-                $t.Ctx.HoverName.Text = $t.Label
+                if ($t.Kind -eq "Trash") {
+                    $rb = [SystemToolsHelper]::GetRecycleBinStats()
+                    if ($rb[0] -gt 0) {
+                        $mb = [Math]::Round($rb[1] / 1MB, 1)
+                        $t.Ctx.HoverName.Text = "휴지통 ($($rb[0])개 · ${mb} MB)"
+                    } else {
+                        $t.Ctx.HoverName.Text = "휴지통 (비어 있음)"
+                    }
+                } else {
+                    $t.Ctx.HoverName.Text = $t.Label
+                }
                 $t.Ctx.HoverPill.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)))
                 if ($null -ne $t.Ctx.SwitcherWin -and $t.Ctx.SwitcherWin.IsVisible) {
                     try { $t.Ctx.SwitcherWin.Close() } catch {}
@@ -12665,6 +13408,73 @@ function Toggle-AppDockOverlay {
             } catch {}
         })
     }
+
+    # Spotlight 빠른 검색 · 볼륨 휠/음소거 · 휴지통 핸들러
+    $dCtx.BtnSearch.Add_Click({
+        param($s, $e)
+        Show-DockSpotlightLauncher -DockCtx $s.Tag.Ctx
+    })
+    $dCtx.BtnVolume.Add_Click({
+        param($s, $e)
+        try {
+            [SystemToolsHelper]::AdjustVolume(0)
+            $s.Content = if ($s.Content -eq "🔊") { "🔇" } else { "🔊" }
+        } catch {}
+    })
+    $dCtx.SlotVolume.Add_PreviewMouseWheel({
+        param($s, $e)
+        try {
+            $step = if ($e.Delta -gt 0) { 2 } else { -2 }
+            [SystemToolsHelper]::AdjustVolume($step)
+            if ($null -ne $s.Tag.Ctx.BtnVolume) { $s.Tag.Ctx.BtnVolume.Content = "🔊" }
+            $e.Handled = $true
+        } catch {}
+    })
+    $dCtx.BtnVolume.Add_MouseRightButtonUp({
+        param($s, $e)
+        try { Start-Process -FilePath "explorer.exe" -ArgumentList "ms-settings:apps-volume"; $e.Handled = $true } catch {}
+    })
+    $dCtx.BtnTrash.Add_Click({
+        param($s, $e)
+        try { Start-Process -FilePath "explorer.exe" -ArgumentList "shell:RecycleBinFolder" } catch {}
+    })
+    $dCtx.BtnTrash.Add_MouseRightButtonUp({
+        param($s, $e)
+        try {
+            $c = $s.Tag.Ctx
+            $rb = [SystemToolsHelper]::GetRecycleBinStats()
+            $cm = New-Object System.Windows.Controls.ContextMenu
+            $cm.Tag = $c
+            $cm.Add_Opened({ param($ms, $me); if ($null -ne $ms.Tag) { $ms.Tag.MenuOpen = $true; $ms.Tag.LastActiveUtc = [DateTime]::UtcNow } })
+            $cm.Add_Closed({ param($ms, $me); if ($null -ne $ms.Tag) { $ms.Tag.MenuOpen = $false; $ms.Tag.LastActiveUtc = [DateTime]::UtcNow } })
+
+            $miOpenRb = New-Object System.Windows.Controls.MenuItem
+            $miOpenRb.Header = "📂  휴지통 열기"
+            $miOpenRb.Add_Click({ try { Start-Process -FilePath "explorer.exe" -ArgumentList "shell:RecycleBinFolder" } catch {} })
+            [void]$cm.Items.Add($miOpenRb)
+
+            $miEmptyRb = New-Object System.Windows.Controls.MenuItem
+            $mb = [Math]::Round($rb[1] / 1MB, 1)
+            $miEmptyRb.Header = if ($rb[0] -gt 0) { "🗑  휴지통 비우기 ($($rb[0])개 · ${mb} MB)" } else { "🗑  휴지통 비우기 (비어 있음)" }
+            $miEmptyRb.IsEnabled = ($rb[0] -gt 0)
+            $miEmptyRb.Tag = @{ Ctx = $c; Count = $rb[0]; Mb = $mb }
+            $miEmptyRb.Add_Click({
+                param($ms, $me)
+                $rt = $ms.Tag
+                $ans = [System.Windows.MessageBox]::Show("휴지통의 $($rt.Count)개 항목(약 $($rt.Mb) MB)을 영구 삭제하시겠습니까?", "휴지통 비우기 확인", "YesNo", "Question")
+                if ($ans -eq "Yes") {
+                    if ([SystemToolsHelper]::EmptyRecycleBinNow()) {
+                        if (-not $rt.Ctx.ModalMode) { Write-UiLog "[앱 독 휴지통] $($rt.Count)개 항목(약 $($rt.Mb) MB)을 비웠습니다." }
+                    }
+                }
+            })
+            [void]$cm.Items.Add($miEmptyRb)
+
+            $cm.PlacementTarget = $s
+            $cm.IsOpen = $true
+            $e.Handled = $true
+        } catch {}
+    })
     $dCtx.BtnOpenMain.Add_Click({
         param($s, $e)
         $c = $s.Tag.Ctx
@@ -12801,7 +13611,7 @@ function Toggle-AppDockOverlay {
             $ctxRef = $s.Tag
             if ($null -ne $ctxRef) {
                 $ctxRef.AutoHide = (-not $ctxRef.AutoHide)
-                Save-DockSettings $ctxRef.AutoHide $ctxRef.AutoHideDelaySec
+                Save-DockSettings $ctxRef.AutoHide $ctxRef.AutoHideDelaySec $ctxRef.HideTaskbarCompletely
                 $ctxRef.LastActiveUtc = [DateTime]::UtcNow
                 if (-not $ctxRef.AutoHide -and $ctxRef.IsHidden -and $null -ne $ctxRef.ShowDockFn) {
                     & $ctxRef.ShowDockFn $ctxRef
@@ -12832,6 +13642,31 @@ function Toggle-AppDockOverlay {
             }
         })
         [void]$cm.Items.Add($miTb)
+
+        $isTbFullHide = $false
+        try { $isTbFullHide = (-not [SystemToolsHelper]::IsTaskbarVisible()) } catch {}
+        $miTbFull = New-Object System.Windows.Controls.MenuItem
+        $miTbFull.Header = if ($isTbFullHide) { "✓  작업 표시줄 완전 숨김 (독 단독): ON (클릭하여 복원)" } else { "🙈  작업 표시줄 완전 숨김 (독 종료 시 자동 복원): OFF" }
+        $miTbFull.Tag = $c
+        $miTbFull.Add_Click({
+            param($s, $e)
+            try {
+                $ctxRef = $s.Tag
+                $curHidden = (-not [SystemToolsHelper]::IsTaskbarVisible())
+                $newHidden = (-not $curHidden)
+                [void][SystemToolsHelper]::SetTaskbarCompletelyHidden($newHidden)
+                $ctxRef.HideTaskbarCompletely = $newHidden
+                Save-DockSettings $ctxRef.AutoHide $ctxRef.AutoHideDelaySec $ctxRef.HideTaskbarCompletely
+                if (-not $ctxRef.ModalMode) {
+                    Write-UiLog "[앱 독] Windows 작업 표시줄 완전 숨김 -> $(if ($newHidden) { 'ON (완전 숨김 · 독 종료 시 자동 복원)' } else { 'OFF (작업 표시줄 복원)' })"
+                }
+                Start-Sleep -Milliseconds 120
+                if ($null -ne $ctxRef -and $null -ne $ctxRef.RecenterFn) { & $ctxRef.RecenterFn $ctxRef.Win }
+            } catch {
+                Write-UiLog "[오류] 작업 표시줄 완전 숨김 전환 실패: $($_.Exception.Message)"
+            }
+        })
+        [void]$cm.Items.Add($miTbFull)
 
         $isDockAuto = Test-AutoDockScheduled
         $miDockAuto = New-Object System.Windows.Controls.MenuItem
@@ -13609,6 +14444,16 @@ function Toggle-AppDockOverlay {
             try { if ($null -ne $c.PreviewHoverTimer) { $c.PreviewHoverTimer.Stop() } } catch {}
             try { if ($null -ne $c.PreviewCloseTimer) { $c.PreviewCloseTimer.Stop() } } catch {}
             try { if ($null -ne $c.SwitcherWin) { $c.SwitcherWin.Close() } } catch {}
+            try {
+                $dh = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle
+                if ($dh -ne [IntPtr]::Zero) { [void][SystemToolsHelper]::UnregisterHotKey($dh, 9001) }
+            } catch {}
+            # 안전장치: 앱 독 종료 시 숨겼던 Windows 작업 표시줄 자동 복원
+            try {
+                if ($c.HideTaskbarCompletely -or (-not [SystemToolsHelper]::IsTaskbarVisible())) {
+                    [void][SystemToolsHelper]::SetTaskbarCompletelyHidden($false)
+                }
+            } catch {}
         }
         if ($null -ne $c -and $null -ne $c.SyncHash) {
             $c.SyncHash.DockWindow = $null
@@ -13623,6 +14468,9 @@ function Toggle-AppDockOverlay {
     })
 
     $SyncHash.DockWindow = $dWin
+    if ($dCtx.HideTaskbarCompletely) {
+        try { [void][SystemToolsHelper]::SetTaskbarCompletelyHidden($true) } catch {}
+    }
     & $renderDock $dCtx
     $dWin.Opacity = 0.0
     $dCtx.LastActiveUtc = [DateTime]::UtcNow
@@ -13647,6 +14495,24 @@ function Toggle-AppDockOverlay {
             if ($null -ne $c) {
                 $c.LastActiveUtc = [DateTime]::UtcNow
                 if ($null -ne $c.IdleTimer) { $c.IdleTimer.Start() }
+                # 전역 단축키 Alt + Space 등록 (Spotlight 빠른 검색 호출)
+                try {
+                    $dh = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle
+                    if ($dh -ne [IntPtr]::Zero) {
+                        [void][SystemToolsHelper]::RegisterHotKey($dh, 9001, 0x0001, 0x20)
+                        $hSrc = [System.Windows.Interop.HwndSource]::FromHwnd($dh)
+                        if ($null -ne $hSrc) {
+                            $hSrc.AddHook([System.Windows.Interop.HwndSourceHook]{
+                                param($hwnd, $msg, $wParam, $lParam, [ref]$handled)
+                                if ($msg -eq 0x0312 -and $wParam.ToInt32() -eq 9001) {
+                                    Show-DockSpotlightLauncher -DockCtx $SyncHash.DockWindow.Tag
+                                    $handled = $true
+                                }
+                                return [IntPtr]::Zero
+                            })
+                        }
+                    }
+                } catch {}
             }
         } catch {
             $s.Opacity = 1.0
