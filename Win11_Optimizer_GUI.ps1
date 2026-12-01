@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.8.2 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -55,6 +55,14 @@ public class DockWindowInfo {
     public int Pid;
     public string Title;
     public bool IsMinimized;
+}
+
+public class DockRunningApp {
+    public string ProcName;
+    public string ExePath;
+    public string DisplayName;
+    public int WindowCount;
+    public long FirstHwnd;
 }
 
 public class DisplayHelper {
@@ -521,6 +529,109 @@ public class SystemToolsHelper {
             return false;
         }
     }
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr hObject);
+
+    private static string TryGetProcessExePath(uint pid) {
+        IntPtr hProc = IntPtr.Zero;
+        try {
+            hProc = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+            if (hProc != IntPtr.Zero) {
+                StringBuilder sb = new StringBuilder(512);
+                int sz = sb.Capacity;
+                if (QueryFullProcessImageName(hProc, 0, sb, ref sz) && sz > 0) {
+                    return sb.ToString();
+                }
+            }
+        } catch {} finally {
+            if (hProc != IntPtr.Zero) { try { CloseHandle(hProc); } catch {} }
+        }
+        return "";
+    }
+
+    public static DockRunningApp[] GetAllRunningApps() {
+        Dictionary<string, DockRunningApp> map = new Dictionary<string, DockRunningApp>(StringComparer.OrdinalIgnoreCase);
+        List<DockRunningApp> ordered = new List<DockRunningApp>();
+        try {
+            int selfPid = Process.GetCurrentProcess().Id;
+            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+                try {
+                    if (!IsWindowVisible(hWnd)) return true;
+                    int len = GetWindowTextLength(hWnd);
+                    if (len <= 0) return true;
+                    if (GetWindow(hWnd, 4) != IntPtr.Zero) return true;
+                    int exStyle = GetWindowLong(hWnd, -20);
+                    if ((exStyle & 0x00000080) != 0 && (exStyle & 0x00040000) == 0) return true;
+
+                    int cloaked = 0;
+                    try {
+                        if (DwmGetWindowAttribute(hWnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+                    } catch {}
+
+                    uint pid = 0;
+                    GetWindowThreadProcessId(hWnd, out pid);
+                    if (pid == 0 || (int)pid == selfPid) return true;
+
+                    string exePath = TryGetProcessExePath(pid);
+                    if (string.IsNullOrEmpty(exePath)) return true;
+                    string procName = System.IO.Path.GetFileNameWithoutExtension(exePath);
+                    if (string.IsNullOrEmpty(procName)) return true;
+                    string pl = procName.ToLowerInvariant();
+
+                    // 시스템 셸/호스트/자기 자신 제외
+                    if (pl == "textinputhost" || pl == "searchhost" || pl == "startmenuexperiencehost" ||
+                        pl == "shellexperiencehost" || pl == "lockapp" || pl == "applicationframehost" ||
+                        pl == "win11_optimizer_pro" || pl == "systemsettings" || pl == "widgets") {
+                        return true;
+                    }
+
+                    StringBuilder cls = new StringBuilder(128);
+                    GetClassName(hWnd, cls, cls.Capacity);
+                    string clsName = cls.ToString();
+                    if (pl == "explorer") {
+                        if (clsName != "CabinetWClass" && clsName != "ExploreWClass") return true;
+                    }
+
+                    StringBuilder sb = new StringBuilder(len + 2);
+                    GetWindowText(hWnd, sb, sb.Capacity);
+                    string title = sb.ToString().Trim();
+                    if (string.IsNullOrEmpty(title)) return true;
+
+                    DockRunningApp existing;
+                    if (map.TryGetValue(pl, out existing)) {
+                        existing.WindowCount++;
+                    } else {
+                        DockRunningApp app = new DockRunningApp();
+                        app.ProcName = procName;
+                        app.ExePath = exePath;
+                        app.DisplayName = procName;
+                        try {
+                            FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(exePath);
+                            if (fvi != null && !string.IsNullOrEmpty(fvi.FileDescription) && fvi.FileDescription.Trim().Length > 0) {
+                                app.DisplayName = fvi.FileDescription.Trim();
+                            }
+                        } catch {}
+                        app.WindowCount = 1;
+                        app.FirstHwnd = hWnd.ToInt64();
+                        map[pl] = app;
+                        ordered.Add(app);
+                    }
+                } catch {}
+                return true;
+            }, IntPtr.Zero);
+        } catch {}
+        return ordered.ToArray();
+    }
 }
 "@
 
@@ -532,7 +643,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v7.8.2.0)"
+        Title="Windows 초기 환경 최적화 (v7.9.0.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1114,7 +1225,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.8.2.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.9.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3278,7 +3389,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.8.2.0"
+        $data["AppVersion"]     = "7.9.0.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -3952,7 +4063,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.8.2 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -4387,7 +4498,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.8.2.0"
+$script:AppVersion = "7.9.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -11953,6 +12064,8 @@ function Toggle-AppDockOverlay {
                 <StackPanel x:Name="PnlDockItems" Orientation="Horizontal" VerticalAlignment="Center"/>
                 <TextBlock x:Name="TxtDockEmptyHint" Text="우클릭하여 프로그램 추가" Foreground="#94A3B8" FontSize="11.5" FontWeight="SemiBold"
                            VerticalAlignment="Center" Margin="8,4" Visibility="Collapsed"/>
+                <Border x:Name="SepDockRunning" Width="1.2" Height="32" Background="#475569" Margin="6,0,6,0" CornerRadius="1" Visibility="Collapsed"/>
+                <StackPanel x:Name="PnlDockRunning" Orientation="Horizontal" VerticalAlignment="Center"/>
                 <Border Width="1.2" Height="36" Background="#475569" Margin="8,0,8,0" CornerRadius="1"/>
                 <Button x:Name="BtnDockOpenMain" Content="⚙" Width="44" Height="44" Margin="3,0,4,0"
                         Background="#4F46E5" Foreground="White" BorderBrush="#818CF8" BorderThickness="1"
@@ -12027,6 +12140,9 @@ function Toggle-AppDockOverlay {
         HoverName  = $dWin.FindName("TxtDockHoverName")
         EntryTrans = $dWin.FindName("DockEntryTrans")
         Panel      = $dWin.FindName("PnlDockItems")
+        SepRunning = $dWin.FindName("SepDockRunning")
+        PanelRunning = $dWin.FindName("PnlDockRunning")
+        LastRunningSig = ""
         EmptyHint  = $dWin.FindName("TxtDockEmptyHint")
         BtnOpenMain = $dWin.FindName("BtnDockOpenMain")
         BtnTaskMgr = $dWin.FindName("BtnDockTaskMgr")
@@ -12381,8 +12497,10 @@ function Toggle-AppDockOverlay {
         param($c)
         if ($null -eq $c -or $null -eq $c.SlotRefs) { return }
         try {
+            $pinnedProcs = @{}
             foreach ($slot in $c.SlotRefs) {
                 $pn = [string]$slot.ProcName
+                if (-not [string]::IsNullOrWhiteSpace($pn)) { $pinnedProcs[$pn.ToLowerInvariant()] = $true }
                 $cnt = 0
                 if (-not [string]::IsNullOrWhiteSpace($pn)) {
                     $cnt = @([SystemToolsHelper]::GetWindowsByProcessName($pn)).Count
@@ -12408,6 +12526,164 @@ function Toggle-AppDockOverlay {
                         $slot.Dot.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
                         $slot.Dot.Opacity = 0.0
                     }
+                }
+            }
+
+            # 미등록 실행 중 프로그램 자동 감지 및 동적 섹션(PnlDockRunning) 갱신
+            if ($null -ne $c.PanelRunning) {
+                $allRunning = @([SystemToolsHelper]::GetAllRunningApps())
+                $unpinned = @($allRunning | Where-Object {
+                    $null -ne $_ -and (-not [string]::IsNullOrWhiteSpace($_.ProcName)) -and (-not $pinnedProcs.ContainsKey($_.ProcName.ToLowerInvariant()))
+                } | Select-Object -First 12)
+
+                $sig = (@($unpinned | ForEach-Object { "$($_.ProcName.ToLowerInvariant()):$($_.WindowCount)" }) -join '|')
+                if ($sig -ne $c.LastRunningSig) {
+                    $c.LastRunningSig = $sig
+                    $c.PanelRunning.Children.Clear()
+
+                    if ($null -ne $c.SepRunning) {
+                        $c.SepRunning.Visibility = if ($unpinned.Count -gt 0 -and $c.Items.Count -gt 0) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+                    }
+
+                    foreach ($ra in $unpinned) {
+                        $rStack = New-Object System.Windows.Controls.StackPanel
+                        $rStack.Orientation = [System.Windows.Controls.Orientation]::Vertical
+                        $rStack.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+                        $rStack.Margin = New-Object System.Windows.Thickness(4, 0, 4, 0)
+
+                        $rBtn = New-Object System.Windows.Controls.Button
+                        $rBtn.Width = 44
+                        $rBtn.Height = 44
+                        $rBtn.Background = (Get-FrozenBrush "#22FFFFFF")
+                        $rBtn.BorderBrush = (Get-FrozenBrush "#6634D399")
+                        $rBtn.BorderThickness = New-Object System.Windows.Thickness(1)
+                        $rBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+                        $rBtn.ToolTip = "$($ra.DisplayName) (실행 중 · $($ra.WindowCount)개 창)`n좌클릭: 창 전환 · Shift+클릭: 새 창 · 우클릭: 독에 고정"
+
+                        $rtg = New-Object System.Windows.Media.TransformGroup
+                        $rsc = New-Object System.Windows.Media.ScaleTransform(1.0, 1.0)
+                        $rtr = New-Object System.Windows.Media.TranslateTransform(0, 0)
+                        $rtg.Children.Add($rsc) | Out-Null
+                        $rtg.Children.Add($rtr) | Out-Null
+                        $rBtn.RenderTransformOrigin = New-Object System.Windows.Point(0.5, 0.9)
+                        $rBtn.RenderTransform = $rtg
+
+                        $rIcon = Get-WpfIconFromPath $ra.ExePath
+                        if ($null -ne $rIcon) {
+                            $rImg = New-Object System.Windows.Controls.Image
+                            $rImg.Source = $rIcon; $rImg.Width = 30; $rImg.Height = 30
+                            $rBtn.Content = $rImg
+                        } else {
+                            $rlbl = if ($ra.DisplayName.Length -gt 2) { $ra.DisplayName.Substring(0, 2) } else { $ra.DisplayName }
+                            $rBtn.Content = $rlbl
+                            $rBtn.Foreground = [System.Windows.Media.Brushes]::White
+                            $rBtn.FontWeight = [System.Windows.FontWeights]::Bold
+                            $rBtn.FontSize = 12
+                        }
+
+                        $rDot = New-Object System.Windows.Shapes.Ellipse
+                        $rDot.Width  = if ($ra.WindowCount -ge 2) { 12 } else { 6 }
+                        $rDot.Height = if ($ra.WindowCount -ge 2) { 5 } else { 6 }
+                        $rDot.Fill   = if ($ra.WindowCount -ge 2) { Get-FrozenBrush "#34D399" } else { Get-FrozenBrush "#38BDF8" }
+                        $rDot.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+                        $rDot.Margin = New-Object System.Windows.Thickness(0, 4, 0, 0)
+                        $rDot.Opacity = 0.95
+
+                        $rItem = [PSCustomObject]@{ Name = [string]$ra.DisplayName; Path = [string]$ra.ExePath }
+                        $rBtn.Tag = @{ Ctx = $c; App = $ra; Item = $rItem; Scale = $rsc; Trans = $rtr }
+
+                        $rBtn.Add_MouseEnter({
+                            param($s, $e)
+                            try {
+                                $t = $s.Tag
+                                $dur = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(160))
+                                $ease = New-Object System.Windows.Media.Animation.BackEase; $ease.Amplitude = 0.3; $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
+                                $aSx = New-Object System.Windows.Media.Animation.DoubleAnimation(1.32, $dur); $aSx.EasingFunction = $ease
+                                $aSy = New-Object System.Windows.Media.Animation.DoubleAnimation(1.32, $dur); $aSy.EasingFunction = $ease
+                                $aTy = New-Object System.Windows.Media.Animation.DoubleAnimation(-10.0, $dur); $aTy.EasingFunction = $ease
+                                $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $aSx)
+                                $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $aSy)
+                                $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $aTy)
+                                $t.Ctx.HoverName.Text = if ($t.App.WindowCount -ge 2) { "$($t.App.DisplayName) ($($t.App.WindowCount)개 창)" } else { "$($t.App.DisplayName) (실행 중)" }
+                                $t.Ctx.HoverPill.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)))
+                            } catch {}
+                        })
+                        $rBtn.Add_MouseLeave({
+                            param($s, $e)
+                            try {
+                                $t = $s.Tag
+                                $dur = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(180))
+                                $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)))
+                                $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)))
+                                $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, $dur)))
+                                $t.Ctx.HoverPill.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, $dur)))
+                            } catch {}
+                        })
+                        $rBtn.Add_Click({
+                            param($s, $e)
+                            try {
+                                $t = $s.Tag
+                                $t.Ctx.LastActiveUtc = [DateTime]::UtcNow
+                                $shiftHeld = (([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Shift) -ne 0)
+                                if (-not $shiftHeld) {
+                                    $openWins = @([SystemToolsHelper]::GetWindowsByProcessName($t.App.ProcName))
+                                    if ($openWins.Count -ge 2) {
+                                        Show-DockWindowSwitcher -DockCtx $t.Ctx -AnchorBtn $s -Item $t.Item -Windows $openWins
+                                        return
+                                    } elseif ($openWins.Count -eq 1) {
+                                        $mb = New-Object System.Windows.Media.Animation.DoubleAnimation(-12.0, (New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(110))))
+                                        $mb.AutoReverse = $true
+                                        $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $mb)
+                                        [void][SystemToolsHelper]::ActivateWindow($openWins[0].Hwnd)
+                                        return
+                                    }
+                                }
+                                if (Test-Path -LiteralPath $t.App.ExePath) { Start-Process -FilePath $t.App.ExePath -ErrorAction Stop }
+                            } catch {}
+                        })
+                        $rBtn.Add_MouseRightButtonUp({
+                            param($s, $e)
+                            try {
+                                $t = $s.Tag
+                                $cm = New-Object System.Windows.Controls.ContextMenu
+                                $cm.Tag = $t.Ctx
+                                $cm.Add_Opened({ param($ms, $me); if ($null -ne $ms.Tag) { $ms.Tag.MenuOpen = $true; $ms.Tag.LastActiveUtc = [DateTime]::UtcNow } })
+                                $cm.Add_Closed({ param($ms, $me); if ($null -ne $ms.Tag) { $ms.Tag.MenuOpen = $false; $ms.Tag.LastActiveUtc = [DateTime]::UtcNow } })
+
+                                $miPin = New-Object System.Windows.Controls.MenuItem
+                                $miPin.Header = "📌  '$($t.App.DisplayName)' 독에 고정 (영구 추가)"
+                                $miPin.FontWeight = [System.Windows.FontWeights]::Bold
+                                $miPin.Tag = $t
+                                $miPin.Add_Click({
+                                    param($ms, $me)
+                                    $rt = $ms.Tag
+                                    [void]$rt.Ctx.Items.Add([PSCustomObject]@{ Name = [string]$rt.App.DisplayName; Path = [string]$rt.App.ExePath })
+                                    Save-DockItems $rt.Ctx.Items
+                                    $rt.Ctx.LastRunningSig = ""
+                                    & $rt.Ctx.RenderFn $rt.Ctx
+                                    if (-not $rt.Ctx.ModalMode) { Write-UiLog "[앱 독] 실행 중이던 '$($rt.App.DisplayName)'을(를) 독에 고정했습니다." }
+                                })
+                                [void]$cm.Items.Add($miPin)
+
+                                $miNew = New-Object System.Windows.Controls.MenuItem
+                                $miNew.Header = "▶  '$($t.App.DisplayName)' 새 창으로 실행"
+                                $miNew.Tag = $t.App.ExePath
+                                $miNew.Add_Click({ param($ms, $me); try { if (Test-Path -LiteralPath $ms.Tag) { Start-Process -FilePath $ms.Tag } } catch {} })
+                                [void]$cm.Items.Add($miNew)
+
+                                $cm.PlacementTarget = $s
+                                $cm.IsOpen = $true
+                                $e.Handled = $true
+                            } catch {}
+                        })
+
+                        [void]$rStack.Children.Add($rBtn)
+                        [void]$rStack.Children.Add($rDot)
+                        [void]$c.PanelRunning.Children.Add($rStack)
+                    }
+
+                    $c.Win.UpdateLayout()
+                    if ($null -ne $c.RecenterFn) { & $c.RecenterFn $c.Win }
                 }
             }
         } catch {}
@@ -12631,6 +12907,7 @@ function Toggle-AppDockOverlay {
         try {
             $c.Win.UpdateLayout()
             & $c.RecenterFn $c.Win
+            $c.LastRunningSig = ""
             if ($null -ne $c.RefreshDotsFn) { & $c.RefreshDotsFn $c }
         } catch {}
     }

@@ -1,21 +1,24 @@
 ﻿<#
 .SYNOPSIS
-    Win11_Optimizer_Pro 모듈 번들러 · 검증기 · ps2exe 빌드 스크립트
+    Win11_Optimizer_Pro 모듈 번들러 · 검증기 · 순수 .NET C# 네이티브 빌드 스크립트
 .DESCRIPTION
     src/ 디렉터리의 기능별 모듈(.ps1, .xaml)을 하나의 UTF-8 with BOM 스크립트(Win11_Optimizer_GUI.ps1)로
-    자동 번들링하고, 구문/XAML/인코딩/컨트롤 바인딩을 검증한 뒤 ps2exe로 단일 실행 파일(Win11_Optimizer_Pro.exe)을 빌드합니다.
+    자동 번들링하고, 구문/XAML/인코딩/컨트롤 바인딩을 검증한 뒤
+    ps2exe 없이 Windows 기본 .NET C# 컴파일러(csc.exe)로 순수 네이티브 단일 실행 파일(Win11_Optimizer_Pro.exe)과
+    포터블 패키지(Win11_Optimizer_Pro_Portable.zip)를 빌드합니다.
 .EXAMPLE
-    .\build.ps1                 # 번들링 + 검증 + EXE & 포터블 ZIP 빌드
-    .\build.ps1 -SkipExe        # 번들링 + 검증만 수행 (ps2exe 생략)
-    .\build.ps1 -PortableOnly   # 번들링 + 검증 + 포터블 ZIP만 생성 (ps2exe 생략, V3 등 백신 오탐 방지용)
-    .\build.ps1 -Version 7.8.2.0
+    .\build.ps1                 # 번들링 + 검증 + 네이티브 C# EXE & 포터블 ZIP 빌드
+    .\build.ps1 -SkipExe        # 번들링 + 검증만 수행
+    .\build.ps1 -PortableOnly   # 번들링 + 검증 + 포터블 ZIP만 생성
+    .\build.ps1 -Version 7.9.0.0
 #>
 param(
-    [string]$Version = "7.8.2.0",
+    [string]$Version = "7.9.0.0",
     [switch]$SkipExe,
     [switch]$PortableOnly,
     [switch]$PublishRelease,
-    [string]$ReleaseNotes = ""
+    [string]$ReleaseNotes = "",
+    [string]$SignThumbprint = ""
 )
 
 $ErrorActionPreference = 'Stop'
@@ -177,20 +180,73 @@ $shaLines = New-Object System.Collections.ArrayList
 $uploadAssets = New-Object System.Collections.ArrayList
 
 if (-not $PortableOnly) {
-    Write-Host "=== [5/5] ps2exe 단일 실행 파일 빌드 (v$Version) ===" -ForegroundColor Cyan
-    Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process -Force
-    Import-Module ps2exe -Force
-    Invoke-ps2exe -inputFile $BundlePath -outputFile $ExePath -iconFile $IconPath `
-        -noConsole -STA -requireAdmin -x64 `
-        -title "Windows 초기 환경 최적화 (v$Version)" -version $Version
+    Write-Host "=== [5/5] 순수 .NET C# 네이티브 단일 실행 파일 빌드 (v$Version, ps2exe 미사용) ===" -ForegroundColor Cyan
+    $cscExe = Join-Path $env:SystemRoot "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    if (-not (Test-Path -LiteralPath $cscExe)) { throw ".NET 4.x C# 컴파일러(csc.exe)를 찾을 수 없습니다: $cscExe" }
+
+    $hostDir      = Join-Path $SrcDir "NativeHost"
+    $hostCs       = Join-Path $hostDir "Program.cs"
+    $manifestPath = Join-Path $hostDir "app.manifest"
+    if (-not (Test-Path -LiteralPath $hostCs))       { throw "C# 네이티브 호스트 소스 누락: $hostCs" }
+    if (-not (Test-Path -LiteralPath $manifestPath)) { throw "애플리케이션 매니페스트 누락: $manifestPath" }
+
+    $smaDll = [System.Management.Automation.PSObject].Assembly.Location
+    if ([string]::IsNullOrWhiteSpace($smaDll) -or (-not (Test-Path -LiteralPath $smaDll))) {
+        throw "System.Management.Automation.dll 경로를 찾을 수 없습니다."
+    }
+
+    $tmpAsmInfo = Join-Path $env:TEMP ("w11opt_asminfo_" + [Guid]::NewGuid().ToString("N") + ".cs")
+    $asmInfoCs = @"
+using System.Reflection;
+[assembly: AssemblyTitle("Win11_Optimizer_Pro")]
+[assembly: AssemblyDescription("Windows 11 System Optimizer, Maintenance & Desktop Widgets")]
+[assembly: AssemblyConfiguration("Release")]
+[assembly: AssemblyCompany("Win11_Optimizer_Pro Open Source")]
+[assembly: AssemblyProduct("Win11_Optimizer_Pro")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 Win11_Optimizer_Pro")]
+[assembly: AssemblyVersion("$Version")]
+[assembly: AssemblyFileVersion("$Version")]
+"@
+    try {
+        [System.IO.File]::WriteAllText($tmpAsmInfo, $asmInfoCs, $utf8Bom)
+        $cscArgs = @(
+            "/nologo",
+            "/target:winexe",
+            "/platform:x64",
+            "/optimize+",
+            "/utf8output",
+            "/win32icon:$IconPath",
+            "/win32manifest:$manifestPath",
+            "/resource:$BundlePath,Win11_Optimizer_GUI.ps1",
+            "/reference:$smaDll",
+            "/reference:System.Windows.Forms.dll",
+            "/out:$ExePath",
+            $hostCs,
+            $tmpAsmInfo
+        )
+        $cscOut = & $cscExe @cscArgs 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "C# 네이티브 EXE 컴파일 실패:`n$($cscOut -join "`n")"
+        }
+    } finally {
+        Remove-Item -LiteralPath $tmpAsmInfo -Force -ErrorAction SilentlyContinue
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($SignThumbprint)) {
+        $cert = Get-ChildItem -Path "Cert:\CurrentUser\My\$SignThumbprint", "Cert:\LocalMachine\My\$SignThumbprint" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -eq $cert) { throw "코드 서명 인증서를 찾을 수 없습니다 (Thumbprint: $SignThumbprint)" }
+        $sig = Set-AuthenticodeSignature -FilePath $ExePath -Certificate $cert -HashAlgorithm SHA256 -TimestampServer "http://timestamp.digicert.com"
+        if ($sig.Status -ne 'Valid') { throw "코드 서명 실패: $($sig.StatusMessage)" }
+        Write-Host "  -> Authenticode SHA-256 코드 서명 완료!" -ForegroundColor Green
+    }
 
     $exeInfo = Get-Item $ExePath
     $sha256 = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToUpperInvariant()
     [void]$shaLines.Add("$sha256  Win11_Optimizer_Pro.exe")
     [void]$uploadAssets.Add($ExePath)
-    Write-Host ("  -> 빌드 완료: {0} ({1:N1} KB, v{2})" -f $exeInfo.Name, ($exeInfo.Length / 1KB), $exeInfo.VersionInfo.FileVersion) -ForegroundColor Green
+    Write-Host ("  -> 네이티브 C# 빌드 완료: {0} ({1:N1} KB, v{2})" -f $exeInfo.Name, ($exeInfo.Length / 1KB), $exeInfo.VersionInfo.FileVersion) -ForegroundColor Green
 } else {
-    Write-Host "=== [5/5] -PortableOnly 옵션으로 ps2exe EXE 빌드를 생략했습니다. ===" -ForegroundColor Yellow
+    Write-Host "=== [5/5] -PortableOnly 옵션으로 네이티브 EXE 빌드를 생략했습니다. ===" -ForegroundColor Yellow
 }
 
 [void]$shaLines.Add("$zipSha256  Win11_Optimizer_Pro_Portable.zip")

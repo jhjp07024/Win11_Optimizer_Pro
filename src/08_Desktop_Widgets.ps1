@@ -1511,6 +1511,8 @@ function Toggle-AppDockOverlay {
                 <StackPanel x:Name="PnlDockItems" Orientation="Horizontal" VerticalAlignment="Center"/>
                 <TextBlock x:Name="TxtDockEmptyHint" Text="우클릭하여 프로그램 추가" Foreground="#94A3B8" FontSize="11.5" FontWeight="SemiBold"
                            VerticalAlignment="Center" Margin="8,4" Visibility="Collapsed"/>
+                <Border x:Name="SepDockRunning" Width="1.2" Height="32" Background="#475569" Margin="6,0,6,0" CornerRadius="1" Visibility="Collapsed"/>
+                <StackPanel x:Name="PnlDockRunning" Orientation="Horizontal" VerticalAlignment="Center"/>
                 <Border Width="1.2" Height="36" Background="#475569" Margin="8,0,8,0" CornerRadius="1"/>
                 <Button x:Name="BtnDockOpenMain" Content="⚙" Width="44" Height="44" Margin="3,0,4,0"
                         Background="#4F46E5" Foreground="White" BorderBrush="#818CF8" BorderThickness="1"
@@ -1585,6 +1587,9 @@ function Toggle-AppDockOverlay {
         HoverName  = $dWin.FindName("TxtDockHoverName")
         EntryTrans = $dWin.FindName("DockEntryTrans")
         Panel      = $dWin.FindName("PnlDockItems")
+        SepRunning = $dWin.FindName("SepDockRunning")
+        PanelRunning = $dWin.FindName("PnlDockRunning")
+        LastRunningSig = ""
         EmptyHint  = $dWin.FindName("TxtDockEmptyHint")
         BtnOpenMain = $dWin.FindName("BtnDockOpenMain")
         BtnTaskMgr = $dWin.FindName("BtnDockTaskMgr")
@@ -1939,8 +1944,10 @@ function Toggle-AppDockOverlay {
         param($c)
         if ($null -eq $c -or $null -eq $c.SlotRefs) { return }
         try {
+            $pinnedProcs = @{}
             foreach ($slot in $c.SlotRefs) {
                 $pn = [string]$slot.ProcName
+                if (-not [string]::IsNullOrWhiteSpace($pn)) { $pinnedProcs[$pn.ToLowerInvariant()] = $true }
                 $cnt = 0
                 if (-not [string]::IsNullOrWhiteSpace($pn)) {
                     $cnt = @([SystemToolsHelper]::GetWindowsByProcessName($pn)).Count
@@ -1966,6 +1973,164 @@ function Toggle-AppDockOverlay {
                         $slot.Dot.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
                         $slot.Dot.Opacity = 0.0
                     }
+                }
+            }
+
+            # 미등록 실행 중 프로그램 자동 감지 및 동적 섹션(PnlDockRunning) 갱신
+            if ($null -ne $c.PanelRunning) {
+                $allRunning = @([SystemToolsHelper]::GetAllRunningApps())
+                $unpinned = @($allRunning | Where-Object {
+                    $null -ne $_ -and (-not [string]::IsNullOrWhiteSpace($_.ProcName)) -and (-not $pinnedProcs.ContainsKey($_.ProcName.ToLowerInvariant()))
+                } | Select-Object -First 12)
+
+                $sig = (@($unpinned | ForEach-Object { "$($_.ProcName.ToLowerInvariant()):$($_.WindowCount)" }) -join '|')
+                if ($sig -ne $c.LastRunningSig) {
+                    $c.LastRunningSig = $sig
+                    $c.PanelRunning.Children.Clear()
+
+                    if ($null -ne $c.SepRunning) {
+                        $c.SepRunning.Visibility = if ($unpinned.Count -gt 0 -and $c.Items.Count -gt 0) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+                    }
+
+                    foreach ($ra in $unpinned) {
+                        $rStack = New-Object System.Windows.Controls.StackPanel
+                        $rStack.Orientation = [System.Windows.Controls.Orientation]::Vertical
+                        $rStack.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+                        $rStack.Margin = New-Object System.Windows.Thickness(4, 0, 4, 0)
+
+                        $rBtn = New-Object System.Windows.Controls.Button
+                        $rBtn.Width = 44
+                        $rBtn.Height = 44
+                        $rBtn.Background = (Get-FrozenBrush "#22FFFFFF")
+                        $rBtn.BorderBrush = (Get-FrozenBrush "#6634D399")
+                        $rBtn.BorderThickness = New-Object System.Windows.Thickness(1)
+                        $rBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+                        $rBtn.ToolTip = "$($ra.DisplayName) (실행 중 · $($ra.WindowCount)개 창)`n좌클릭: 창 전환 · Shift+클릭: 새 창 · 우클릭: 독에 고정"
+
+                        $rtg = New-Object System.Windows.Media.TransformGroup
+                        $rsc = New-Object System.Windows.Media.ScaleTransform(1.0, 1.0)
+                        $rtr = New-Object System.Windows.Media.TranslateTransform(0, 0)
+                        $rtg.Children.Add($rsc) | Out-Null
+                        $rtg.Children.Add($rtr) | Out-Null
+                        $rBtn.RenderTransformOrigin = New-Object System.Windows.Point(0.5, 0.9)
+                        $rBtn.RenderTransform = $rtg
+
+                        $rIcon = Get-WpfIconFromPath $ra.ExePath
+                        if ($null -ne $rIcon) {
+                            $rImg = New-Object System.Windows.Controls.Image
+                            $rImg.Source = $rIcon; $rImg.Width = 30; $rImg.Height = 30
+                            $rBtn.Content = $rImg
+                        } else {
+                            $rlbl = if ($ra.DisplayName.Length -gt 2) { $ra.DisplayName.Substring(0, 2) } else { $ra.DisplayName }
+                            $rBtn.Content = $rlbl
+                            $rBtn.Foreground = [System.Windows.Media.Brushes]::White
+                            $rBtn.FontWeight = [System.Windows.FontWeights]::Bold
+                            $rBtn.FontSize = 12
+                        }
+
+                        $rDot = New-Object System.Windows.Shapes.Ellipse
+                        $rDot.Width  = if ($ra.WindowCount -ge 2) { 12 } else { 6 }
+                        $rDot.Height = if ($ra.WindowCount -ge 2) { 5 } else { 6 }
+                        $rDot.Fill   = if ($ra.WindowCount -ge 2) { Get-FrozenBrush "#34D399" } else { Get-FrozenBrush "#38BDF8" }
+                        $rDot.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+                        $rDot.Margin = New-Object System.Windows.Thickness(0, 4, 0, 0)
+                        $rDot.Opacity = 0.95
+
+                        $rItem = [PSCustomObject]@{ Name = [string]$ra.DisplayName; Path = [string]$ra.ExePath }
+                        $rBtn.Tag = @{ Ctx = $c; App = $ra; Item = $rItem; Scale = $rsc; Trans = $rtr }
+
+                        $rBtn.Add_MouseEnter({
+                            param($s, $e)
+                            try {
+                                $t = $s.Tag
+                                $dur = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(160))
+                                $ease = New-Object System.Windows.Media.Animation.BackEase; $ease.Amplitude = 0.3; $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
+                                $aSx = New-Object System.Windows.Media.Animation.DoubleAnimation(1.32, $dur); $aSx.EasingFunction = $ease
+                                $aSy = New-Object System.Windows.Media.Animation.DoubleAnimation(1.32, $dur); $aSy.EasingFunction = $ease
+                                $aTy = New-Object System.Windows.Media.Animation.DoubleAnimation(-10.0, $dur); $aTy.EasingFunction = $ease
+                                $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $aSx)
+                                $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $aSy)
+                                $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $aTy)
+                                $t.Ctx.HoverName.Text = if ($t.App.WindowCount -ge 2) { "$($t.App.DisplayName) ($($t.App.WindowCount)개 창)" } else { "$($t.App.DisplayName) (실행 중)" }
+                                $t.Ctx.HoverPill.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)))
+                            } catch {}
+                        })
+                        $rBtn.Add_MouseLeave({
+                            param($s, $e)
+                            try {
+                                $t = $s.Tag
+                                $dur = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(180))
+                                $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)))
+                                $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)))
+                                $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, $dur)))
+                                $t.Ctx.HoverPill.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, $dur)))
+                            } catch {}
+                        })
+                        $rBtn.Add_Click({
+                            param($s, $e)
+                            try {
+                                $t = $s.Tag
+                                $t.Ctx.LastActiveUtc = [DateTime]::UtcNow
+                                $shiftHeld = (([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Shift) -ne 0)
+                                if (-not $shiftHeld) {
+                                    $openWins = @([SystemToolsHelper]::GetWindowsByProcessName($t.App.ProcName))
+                                    if ($openWins.Count -ge 2) {
+                                        Show-DockWindowSwitcher -DockCtx $t.Ctx -AnchorBtn $s -Item $t.Item -Windows $openWins
+                                        return
+                                    } elseif ($openWins.Count -eq 1) {
+                                        $mb = New-Object System.Windows.Media.Animation.DoubleAnimation(-12.0, (New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(110))))
+                                        $mb.AutoReverse = $true
+                                        $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $mb)
+                                        [void][SystemToolsHelper]::ActivateWindow($openWins[0].Hwnd)
+                                        return
+                                    }
+                                }
+                                if (Test-Path -LiteralPath $t.App.ExePath) { Start-Process -FilePath $t.App.ExePath -ErrorAction Stop }
+                            } catch {}
+                        })
+                        $rBtn.Add_MouseRightButtonUp({
+                            param($s, $e)
+                            try {
+                                $t = $s.Tag
+                                $cm = New-Object System.Windows.Controls.ContextMenu
+                                $cm.Tag = $t.Ctx
+                                $cm.Add_Opened({ param($ms, $me); if ($null -ne $ms.Tag) { $ms.Tag.MenuOpen = $true; $ms.Tag.LastActiveUtc = [DateTime]::UtcNow } })
+                                $cm.Add_Closed({ param($ms, $me); if ($null -ne $ms.Tag) { $ms.Tag.MenuOpen = $false; $ms.Tag.LastActiveUtc = [DateTime]::UtcNow } })
+
+                                $miPin = New-Object System.Windows.Controls.MenuItem
+                                $miPin.Header = "📌  '$($t.App.DisplayName)' 독에 고정 (영구 추가)"
+                                $miPin.FontWeight = [System.Windows.FontWeights]::Bold
+                                $miPin.Tag = $t
+                                $miPin.Add_Click({
+                                    param($ms, $me)
+                                    $rt = $ms.Tag
+                                    [void]$rt.Ctx.Items.Add([PSCustomObject]@{ Name = [string]$rt.App.DisplayName; Path = [string]$rt.App.ExePath })
+                                    Save-DockItems $rt.Ctx.Items
+                                    $rt.Ctx.LastRunningSig = ""
+                                    & $rt.Ctx.RenderFn $rt.Ctx
+                                    if (-not $rt.Ctx.ModalMode) { Write-UiLog "[앱 독] 실행 중이던 '$($rt.App.DisplayName)'을(를) 독에 고정했습니다." }
+                                })
+                                [void]$cm.Items.Add($miPin)
+
+                                $miNew = New-Object System.Windows.Controls.MenuItem
+                                $miNew.Header = "▶  '$($t.App.DisplayName)' 새 창으로 실행"
+                                $miNew.Tag = $t.App.ExePath
+                                $miNew.Add_Click({ param($ms, $me); try { if (Test-Path -LiteralPath $ms.Tag) { Start-Process -FilePath $ms.Tag } } catch {} })
+                                [void]$cm.Items.Add($miNew)
+
+                                $cm.PlacementTarget = $s
+                                $cm.IsOpen = $true
+                                $e.Handled = $true
+                            } catch {}
+                        })
+
+                        [void]$rStack.Children.Add($rBtn)
+                        [void]$rStack.Children.Add($rDot)
+                        [void]$c.PanelRunning.Children.Add($rStack)
+                    }
+
+                    $c.Win.UpdateLayout()
+                    if ($null -ne $c.RecenterFn) { & $c.RecenterFn $c.Win }
                 }
             }
         } catch {}
@@ -2189,6 +2354,7 @@ function Toggle-AppDockOverlay {
         try {
             $c.Win.UpdateLayout()
             & $c.RecenterFn $c.Win
+            $c.LastRunningSig = ""
             if ($null -ne $c.RefreshDotsFn) { & $c.RefreshDotsFn $c }
         } catch {}
     }

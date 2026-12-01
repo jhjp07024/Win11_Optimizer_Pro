@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.8.2 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -52,6 +52,14 @@ public class DockWindowInfo {
     public int Pid;
     public string Title;
     public bool IsMinimized;
+}
+
+public class DockRunningApp {
+    public string ProcName;
+    public string ExePath;
+    public string DisplayName;
+    public int WindowCount;
+    public long FirstHwnd;
 }
 
 public class DisplayHelper {
@@ -517,6 +525,109 @@ public class SystemToolsHelper {
         } catch {
             return false;
         }
+    }
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr hObject);
+
+    private static string TryGetProcessExePath(uint pid) {
+        IntPtr hProc = IntPtr.Zero;
+        try {
+            hProc = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+            if (hProc != IntPtr.Zero) {
+                StringBuilder sb = new StringBuilder(512);
+                int sz = sb.Capacity;
+                if (QueryFullProcessImageName(hProc, 0, sb, ref sz) && sz > 0) {
+                    return sb.ToString();
+                }
+            }
+        } catch {} finally {
+            if (hProc != IntPtr.Zero) { try { CloseHandle(hProc); } catch {} }
+        }
+        return "";
+    }
+
+    public static DockRunningApp[] GetAllRunningApps() {
+        Dictionary<string, DockRunningApp> map = new Dictionary<string, DockRunningApp>(StringComparer.OrdinalIgnoreCase);
+        List<DockRunningApp> ordered = new List<DockRunningApp>();
+        try {
+            int selfPid = Process.GetCurrentProcess().Id;
+            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+                try {
+                    if (!IsWindowVisible(hWnd)) return true;
+                    int len = GetWindowTextLength(hWnd);
+                    if (len <= 0) return true;
+                    if (GetWindow(hWnd, 4) != IntPtr.Zero) return true;
+                    int exStyle = GetWindowLong(hWnd, -20);
+                    if ((exStyle & 0x00000080) != 0 && (exStyle & 0x00040000) == 0) return true;
+
+                    int cloaked = 0;
+                    try {
+                        if (DwmGetWindowAttribute(hWnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+                    } catch {}
+
+                    uint pid = 0;
+                    GetWindowThreadProcessId(hWnd, out pid);
+                    if (pid == 0 || (int)pid == selfPid) return true;
+
+                    string exePath = TryGetProcessExePath(pid);
+                    if (string.IsNullOrEmpty(exePath)) return true;
+                    string procName = System.IO.Path.GetFileNameWithoutExtension(exePath);
+                    if (string.IsNullOrEmpty(procName)) return true;
+                    string pl = procName.ToLowerInvariant();
+
+                    // 시스템 셸/호스트/자기 자신 제외
+                    if (pl == "textinputhost" || pl == "searchhost" || pl == "startmenuexperiencehost" ||
+                        pl == "shellexperiencehost" || pl == "lockapp" || pl == "applicationframehost" ||
+                        pl == "win11_optimizer_pro" || pl == "systemsettings" || pl == "widgets") {
+                        return true;
+                    }
+
+                    StringBuilder cls = new StringBuilder(128);
+                    GetClassName(hWnd, cls, cls.Capacity);
+                    string clsName = cls.ToString();
+                    if (pl == "explorer") {
+                        if (clsName != "CabinetWClass" && clsName != "ExploreWClass") return true;
+                    }
+
+                    StringBuilder sb = new StringBuilder(len + 2);
+                    GetWindowText(hWnd, sb, sb.Capacity);
+                    string title = sb.ToString().Trim();
+                    if (string.IsNullOrEmpty(title)) return true;
+
+                    DockRunningApp existing;
+                    if (map.TryGetValue(pl, out existing)) {
+                        existing.WindowCount++;
+                    } else {
+                        DockRunningApp app = new DockRunningApp();
+                        app.ProcName = procName;
+                        app.ExePath = exePath;
+                        app.DisplayName = procName;
+                        try {
+                            FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(exePath);
+                            if (fvi != null && !string.IsNullOrEmpty(fvi.FileDescription) && fvi.FileDescription.Trim().Length > 0) {
+                                app.DisplayName = fvi.FileDescription.Trim();
+                            }
+                        } catch {}
+                        app.WindowCount = 1;
+                        app.FirstHwnd = hWnd.ToInt64();
+                        map[pl] = app;
+                        ordered.Add(app);
+                    }
+                } catch {}
+                return true;
+            }, IntPtr.Zero);
+        } catch {}
+        return ordered.ToArray();
     }
 }
 "@
