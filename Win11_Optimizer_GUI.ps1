@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9.1 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9.2 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -739,7 +739,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v7.9.1.0)"
+        Title="Windows 초기 환경 최적화 (v7.9.2.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1321,7 +1321,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.9.1.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.9.2.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3485,7 +3485,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.9.1.0"
+        $data["AppVersion"]     = "7.9.2.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -4163,7 +4163,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9.1 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9.2 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -4598,7 +4598,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.9.1.0"
+$script:AppVersion = "7.9.2.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -12280,12 +12280,12 @@ function Toggle-AppDockOverlay {
             </StackPanel>
         </Border>
     </StackPanel>
-    <!-- 자동 숨김 상태에서 마우스오버 시 독을 다시 띄우는 최하단 감지 바 -->
-    <Border x:Name="DockHotZone" VerticalAlignment="Bottom" HorizontalAlignment="Center"
-            Width="340" Height="10" Background="#01000000" Visibility="Collapsed" Cursor="Hand"
+    <!-- 자동 숨김 상태에서 마우스오버 시 독을 다시 띄우는 최하단 감지 바 (넓은 감지 범위) -->
+    <Border x:Name="DockHotZone" VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+            MinWidth="540" Height="22" Background="#01000000" Visibility="Collapsed" Cursor="Hand"
             ToolTip="마우스를 올리면 앱 독이 다시 나타납니다">
-        <Border Width="76" Height="3.5" VerticalAlignment="Bottom" Margin="0,0,0,1"
-                CornerRadius="2" Background="#8838BDF8"/>
+        <Border Width="96" Height="3.5" VerticalAlignment="Bottom" Margin="0,0,0,1"
+                CornerRadius="2" Background="#9938BDF8"/>
     </Border>
     </Grid>
 </Window>
@@ -13124,25 +13124,60 @@ function Toggle-AppDockOverlay {
         if ($null -ne $c) { $c.LastActiveUtc = [DateTime]::UtcNow }
     })
 
-    # 자동 숨김 + 실행 중 창 상태 표시 통합 타이머 (250ms)
+    # 자동 숨김 + 실행 중 창 상태 표시 + 실제 커서 좌표 기반 마우스오버 감지 통합 타이머 (200ms)
     $dockIdleTimer = New-Object System.Windows.Threading.DispatcherTimer
-    $dockIdleTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+    $dockIdleTimer.Interval = [TimeSpan]::FromMilliseconds(200)
     $dockIdleTimer.Tag = $dCtx
     $dCtx.IdleTimer = $dockIdleTimer
     $dockIdleTimer.Add_Tick({
         param($s, $e)
         $c = $s.Tag
-        if ($null -eq $c) { return }
+        if ($null -eq $c -or $null -eq $c.Win) { return }
         try {
-            $c.TimerTick = ($c.TimerTick + 1) % 8
+            $c.TimerTick = ($c.TimerTick + 1) % 10
             if ($c.TimerTick -eq 0 -and (-not $c.IsHidden) -and $null -ne $c.RefreshDotsFn) {
                 & $c.RefreshDotsFn $c
             }
-            if ($c.AutoHide -and (-not $c.IsHidden)) {
-                if ($c.Win.IsMouseOver -or $c.MenuOpen -or $c.SwitcherOpen -or $c.DialogOpen -or $c.IsDragging) {
-                    $c.LastActiveUtc = [DateTime]::UtcNow
-                } elseif (([DateTime]::UtcNow - $c.LastActiveUtc).TotalSeconds -ge $c.AutoHideDelaySec) {
-                    if ($null -ne $c.HideDockFn) { & $c.HideDockFn $c }
+
+            if ($c.AutoHide) {
+                # 실제 물리 커서 좌표를 WPF DIP로 변환 (WPF IsMouseOver 누락/고착 방지 + 넓은 하단 복귀 영역 지원)
+                $curPt = [System.Windows.Forms.Cursor]::Position
+                $dipX = [double]$curPt.X
+                $dipY = [double]$curPt.Y
+                try {
+                    $pSrc = [System.Windows.PresentationSource]::FromVisual($c.Win)
+                    if ($null -ne $pSrc -and $null -ne $pSrc.CompositionTarget) {
+                        $dipPt = $pSrc.CompositionTarget.TransformFromDevice.Transform((New-Object System.Windows.Point($curPt.X, $curPt.Y)))
+                        $dipX = $dipPt.X
+                        $dipY = $dipPt.Y
+                    }
+                } catch {}
+
+                $wa = [System.Windows.SystemParameters]::WorkArea
+                $dLeft = $c.Win.Left
+                $dTop  = $c.Win.Top
+                $dW    = [Math]::Max(300.0, $c.Win.ActualWidth)
+                $dH    = [Math]::Max(80.0, $c.Win.ActualHeight)
+
+                if (-not $c.IsHidden) {
+                    $inDock = ($dipX -ge ($dLeft - 14.0) -and $dipX -le ($dLeft + $dW + 14.0) -and
+                               $dipY -ge ($dTop - 16.0)  -and $dipY -le ($wa.Bottom + 48.0))
+                    if ($inDock -or $c.MenuOpen -or $c.SwitcherOpen -or $c.DialogOpen -or $c.IsDragging) {
+                        $c.LastActiveUtc = [DateTime]::UtcNow
+                    } elseif (([DateTime]::UtcNow - $c.LastActiveUtc).TotalSeconds -ge $c.AutoHideDelaySec) {
+                        if ($null -ne $c.HideDockFn) { & $c.HideDockFn $c }
+                    }
+                } else {
+                    # 숨김 상태: 하단 중앙 넓은 영역(독 폭 + 좌우 70px 여백, 최소 620px 폭 / 하단 28px ~ 화면 끝) 마우스오버 시 즉시 복귀
+                    $zoneW = [Math]::Max(620.0, $dW + 140.0)
+                    $zoneCenter = $wa.Left + ($wa.Width / 2.0)
+                    $inRevealZone = ($dipX -ge ($zoneCenter - ($zoneW / 2.0)) -and
+                                     $dipX -le ($zoneCenter + ($zoneW / 2.0)) -and
+                                     $dipY -ge ($wa.Bottom - 28.0) -and
+                                     $dipY -le ($wa.Bottom + 80.0))
+                    if ($inRevealZone) {
+                        if ($null -ne $c.ShowDockFn) { & $c.ShowDockFn $c }
+                    }
                 }
             }
         } catch {}
@@ -13227,6 +13262,8 @@ function Toggle-AppDockOverlay {
     $SyncHash.DockWindow = $dWin
     & $renderDock $dCtx
     $dWin.Opacity = 0.0
+    $dCtx.LastActiveUtc = [DateTime]::UtcNow
+    $dockIdleTimer.Start()
 
     # 독 등장 애니메이션 (ContentRendered 시점에 실행해 ModalMode / 일반 Show 모두 지원)
     $dWin.Add_ContentRendered({

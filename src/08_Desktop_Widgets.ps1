@@ -1598,12 +1598,12 @@ function Toggle-AppDockOverlay {
             </StackPanel>
         </Border>
     </StackPanel>
-    <!-- 자동 숨김 상태에서 마우스오버 시 독을 다시 띄우는 최하단 감지 바 -->
-    <Border x:Name="DockHotZone" VerticalAlignment="Bottom" HorizontalAlignment="Center"
-            Width="340" Height="10" Background="#01000000" Visibility="Collapsed" Cursor="Hand"
+    <!-- 자동 숨김 상태에서 마우스오버 시 독을 다시 띄우는 최하단 감지 바 (넓은 감지 범위) -->
+    <Border x:Name="DockHotZone" VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+            MinWidth="540" Height="22" Background="#01000000" Visibility="Collapsed" Cursor="Hand"
             ToolTip="마우스를 올리면 앱 독이 다시 나타납니다">
-        <Border Width="76" Height="3.5" VerticalAlignment="Bottom" Margin="0,0,0,1"
-                CornerRadius="2" Background="#8838BDF8"/>
+        <Border Width="96" Height="3.5" VerticalAlignment="Bottom" Margin="0,0,0,1"
+                CornerRadius="2" Background="#9938BDF8"/>
     </Border>
     </Grid>
 </Window>
@@ -2442,25 +2442,60 @@ function Toggle-AppDockOverlay {
         if ($null -ne $c) { $c.LastActiveUtc = [DateTime]::UtcNow }
     })
 
-    # 자동 숨김 + 실행 중 창 상태 표시 통합 타이머 (250ms)
+    # 자동 숨김 + 실행 중 창 상태 표시 + 실제 커서 좌표 기반 마우스오버 감지 통합 타이머 (200ms)
     $dockIdleTimer = New-Object System.Windows.Threading.DispatcherTimer
-    $dockIdleTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+    $dockIdleTimer.Interval = [TimeSpan]::FromMilliseconds(200)
     $dockIdleTimer.Tag = $dCtx
     $dCtx.IdleTimer = $dockIdleTimer
     $dockIdleTimer.Add_Tick({
         param($s, $e)
         $c = $s.Tag
-        if ($null -eq $c) { return }
+        if ($null -eq $c -or $null -eq $c.Win) { return }
         try {
-            $c.TimerTick = ($c.TimerTick + 1) % 8
+            $c.TimerTick = ($c.TimerTick + 1) % 10
             if ($c.TimerTick -eq 0 -and (-not $c.IsHidden) -and $null -ne $c.RefreshDotsFn) {
                 & $c.RefreshDotsFn $c
             }
-            if ($c.AutoHide -and (-not $c.IsHidden)) {
-                if ($c.Win.IsMouseOver -or $c.MenuOpen -or $c.SwitcherOpen -or $c.DialogOpen -or $c.IsDragging) {
-                    $c.LastActiveUtc = [DateTime]::UtcNow
-                } elseif (([DateTime]::UtcNow - $c.LastActiveUtc).TotalSeconds -ge $c.AutoHideDelaySec) {
-                    if ($null -ne $c.HideDockFn) { & $c.HideDockFn $c }
+
+            if ($c.AutoHide) {
+                # 실제 물리 커서 좌표를 WPF DIP로 변환 (WPF IsMouseOver 누락/고착 방지 + 넓은 하단 복귀 영역 지원)
+                $curPt = [System.Windows.Forms.Cursor]::Position
+                $dipX = [double]$curPt.X
+                $dipY = [double]$curPt.Y
+                try {
+                    $pSrc = [System.Windows.PresentationSource]::FromVisual($c.Win)
+                    if ($null -ne $pSrc -and $null -ne $pSrc.CompositionTarget) {
+                        $dipPt = $pSrc.CompositionTarget.TransformFromDevice.Transform((New-Object System.Windows.Point($curPt.X, $curPt.Y)))
+                        $dipX = $dipPt.X
+                        $dipY = $dipPt.Y
+                    }
+                } catch {}
+
+                $wa = [System.Windows.SystemParameters]::WorkArea
+                $dLeft = $c.Win.Left
+                $dTop  = $c.Win.Top
+                $dW    = [Math]::Max(300.0, $c.Win.ActualWidth)
+                $dH    = [Math]::Max(80.0, $c.Win.ActualHeight)
+
+                if (-not $c.IsHidden) {
+                    $inDock = ($dipX -ge ($dLeft - 14.0) -and $dipX -le ($dLeft + $dW + 14.0) -and
+                               $dipY -ge ($dTop - 16.0)  -and $dipY -le ($wa.Bottom + 48.0))
+                    if ($inDock -or $c.MenuOpen -or $c.SwitcherOpen -or $c.DialogOpen -or $c.IsDragging) {
+                        $c.LastActiveUtc = [DateTime]::UtcNow
+                    } elseif (([DateTime]::UtcNow - $c.LastActiveUtc).TotalSeconds -ge $c.AutoHideDelaySec) {
+                        if ($null -ne $c.HideDockFn) { & $c.HideDockFn $c }
+                    }
+                } else {
+                    # 숨김 상태: 하단 중앙 넓은 영역(독 폭 + 좌우 70px 여백, 최소 620px 폭 / 하단 28px ~ 화면 끝) 마우스오버 시 즉시 복귀
+                    $zoneW = [Math]::Max(620.0, $dW + 140.0)
+                    $zoneCenter = $wa.Left + ($wa.Width / 2.0)
+                    $inRevealZone = ($dipX -ge ($zoneCenter - ($zoneW / 2.0)) -and
+                                     $dipX -le ($zoneCenter + ($zoneW / 2.0)) -and
+                                     $dipY -ge ($wa.Bottom - 28.0) -and
+                                     $dipY -le ($wa.Bottom + 80.0))
+                    if ($inRevealZone) {
+                        if ($null -ne $c.ShowDockFn) { & $c.ShowDockFn $c }
+                    }
                 }
             }
         } catch {}
@@ -2545,6 +2580,8 @@ function Toggle-AppDockOverlay {
     $SyncHash.DockWindow = $dWin
     & $renderDock $dCtx
     $dWin.Opacity = 0.0
+    $dCtx.LastActiveUtc = [DateTime]::UtcNow
+    $dockIdleTimer.Start()
 
     # 독 등장 애니메이션 (ContentRendered 시점에 실행해 ModalMode / 일반 Show 모두 지원)
     $dWin.Add_ContentRendered({
