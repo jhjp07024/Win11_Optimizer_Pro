@@ -299,10 +299,10 @@ function Toggle-SystemHudOverlay {
     $ctx.BtnGhost.Tag      = $ctx
     $ctx.BdrClock.Tag      = $ctx
 
-    # HUD 시계 클릭 시 다크 글래스 미니 달력 팝업 토글
+    # HUD 시계 클릭 시 다크 글래스 미니 달력 팝업 토글 (PreviewMouseLeftButtonDown + Handled로 DragMove 충돌 방지)
     $ctx.BdrClock.Add_MouseEnter({ param($s, $e); $s.BorderBrush = (Get-FrozenBrush "#38BDF8") })
     $ctx.BdrClock.Add_MouseLeave({ param($s, $e); $s.BorderBrush = (Get-FrozenBrush "#334155") })
-    $ctx.BdrClock.Add_MouseLeftButtonUp({
+    $ctx.BdrClock.Add_PreviewMouseLeftButtonDown({
         param($s, $e)
         $e.Handled = $true
         $c = $s.Tag
