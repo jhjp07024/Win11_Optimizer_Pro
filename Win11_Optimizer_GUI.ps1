@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9.1 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -632,6 +632,102 @@ public class SystemToolsHelper {
         } catch {}
         return ordered.ToArray();
     }
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetShellWindow();
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    public static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    public static extern bool DuplicateTokenEx(
+        IntPtr hExistingToken,
+        uint dwDesiredAccess,
+        IntPtr lpTokenAttributes,
+        int ImpersonationLevel,
+        int TokenType,
+        out IntPtr phNewToken);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct STARTUPINFO {
+        public int cb;
+        public string lpReserved;
+        public string lpDesktop;
+        public string lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_INFORMATION {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern bool CreateProcessWithTokenW(
+        IntPtr hToken,
+        uint dwLogonFlags,
+        string lpApplicationName,
+        string lpCommandLine,
+        uint dwCreationFlags,
+        IntPtr lpEnvironment,
+        string lpCurrentDirectory,
+        ref STARTUPINFO lpStartupInfo,
+        out PROCESS_INFORMATION lpProcessInformation);
+
+    public static bool StartProcessNormal(string filePath, string arguments, string workingDir) {
+        if (string.IsNullOrEmpty(filePath)) return false;
+        IntPtr hShellProc = IntPtr.Zero;
+        IntPtr hShellToken = IntPtr.Zero;
+        IntPtr hPrimaryToken = IntPtr.Zero;
+        try {
+            IntPtr hShellWnd = GetShellWindow();
+            if (hShellWnd != IntPtr.Zero) {
+                uint shellPid = 0;
+                GetWindowThreadProcessId(hShellWnd, out shellPid);
+                if (shellPid != 0) {
+                    hShellProc = OpenProcess(0x0400, false, shellPid); // PROCESS_QUERY_INFORMATION
+                    if (hShellProc != IntPtr.Zero && OpenProcessToken(hShellProc, 0x0002, out hShellToken)) { // TOKEN_DUPLICATE
+                        if (DuplicateTokenEx(hShellToken, 0x018B, IntPtr.Zero, 2, 1, out hPrimaryToken)) {
+                            STARTUPINFO si = new STARTUPINFO();
+                            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+                            PROCESS_INFORMATION pi = new PROCESS_INFORMATION();
+                            string cmdLine = "\"" + filePath + "\"";
+                            if (!string.IsNullOrEmpty(arguments)) {
+                                cmdLine += " " + arguments;
+                            }
+                            string dir = !string.IsNullOrEmpty(workingDir) ? workingDir : System.IO.Path.GetDirectoryName(filePath);
+                            if (CreateProcessWithTokenW(hPrimaryToken, 0, filePath, cmdLine, 0, IntPtr.Zero, dir, ref si, out pi)) {
+                                if (pi.hProcess != IntPtr.Zero) { try { CloseHandle(pi.hProcess); } catch {} }
+                                if (pi.hThread != IntPtr.Zero) { try { CloseHandle(pi.hThread); } catch {} }
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch {} finally {
+            if (hPrimaryToken != IntPtr.Zero) { try { CloseHandle(hPrimaryToken); } catch {} }
+            if (hShellToken != IntPtr.Zero) { try { CloseHandle(hShellToken); } catch {} }
+            if (hShellProc != IntPtr.Zero) { try { CloseHandle(hShellProc); } catch {} }
+        }
+        return false;
+    }
 }
 "@
 
@@ -643,7 +739,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v7.9.0.0)"
+        Title="Windows 초기 환경 최적화 (v7.9.1.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1225,7 +1321,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.9.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.9.1.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3389,7 +3485,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.9.0.0"
+        $data["AppVersion"]     = "7.9.1.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -3961,10 +4057,11 @@ $window.Add_Closing({
     }
 
     if ($exitRes.Action -eq "HudOnly") {
-        # 이미 떠 있는 HUD/앱 독을 깜빡임 없이 그대로 유지하고 메인 창만 종료
+        # 이미 떠 있는 HUD/앱 독(현재 프로세스 또는 기존 위젯 프로세스)을 깜빡임 없이 그대로 유지하고 메인 창만 종료
         $hudOn  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible)
         $dockOn = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible)
-        if (-not $hudOn -and -not $dockOn) {
+        $siblingAlive = (Test-SiblingOptimizerRunning)
+        if (-not $hudOn -and -not $dockOn -and (-not $siblingAlive)) {
             try { Toggle-SystemHudOverlay } catch {}
             try { Toggle-AppDockOverlay } catch {}
         }
@@ -4009,6 +4106,9 @@ $window.Add_Closed({
     try { if ($null -ne $SyncHash.HudTimer) { $SyncHash.HudTimer.Stop() } } catch {}
     try { if ($null -ne $SyncHash.HudWindow -and $SyncHash.HudWindow.IsVisible) { $SyncHash.HudWindow.Close() } } catch {}
     try { if ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible) { $SyncHash.DockWindow.Close() } } catch {}
+    if (-not $keepAlive) {
+        Stop-SiblingOptimizerProcesses
+    }
     try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch {}
 })
 
@@ -4063,7 +4163,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9.1 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -4498,7 +4598,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.9.0.0"
+$script:AppVersion = "7.9.1.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -4781,6 +4881,35 @@ function Open-MainWindowOrRelaunch {
                 $SyncRef.Window.WindowState = [System.Windows.WindowState]::Normal
             }
             $SyncRef.Window.Activate() | Out-Null
+        }
+    } catch {}
+}
+
+function Test-SiblingOptimizerRunning {
+    try {
+        $selfPid = [System.Diagnostics.Process]::GetCurrentProcess().Id
+        $exeOthers = @(Get-Process -Name "Win11_Optimizer_Pro" -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $selfPid })
+        if ($exeOthers.Count -gt 0) { return $true }
+        $psOthers = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessId -ne $selfPid -and $_.CommandLine -match 'Win11_Optimizer_GUI\.ps1'
+        })
+        if ($psOthers.Count -gt 0) { return $true }
+    } catch {}
+    return $false
+}
+
+function Stop-SiblingOptimizerProcesses {
+    try {
+        $selfPid = [System.Diagnostics.Process]::GetCurrentProcess().Id
+        $exeOthers = @(Get-Process -Name "Win11_Optimizer_Pro" -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $selfPid })
+        foreach ($p in $exeOthers) {
+            try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
+        }
+        $psOthers = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessId -ne $selfPid -and $_.CommandLine -match 'Win11_Optimizer_GUI\.ps1'
+        })
+        foreach ($p in $psOthers) {
+            try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
         }
     } catch {}
 }
@@ -11533,6 +11662,47 @@ function Get-DockProcessName([string]$FilePath) {
     }
 }
 
+function Start-DockAppNormal([string]$FilePath) {
+    if ([string]::IsNullOrWhiteSpace($FilePath) -or (-not (Test-Path -LiteralPath $FilePath))) {
+        throw "프로그램 경로를 찾을 수 없습니다:`n$FilePath"
+    }
+    $target  = $FilePath
+    $argStr  = ""
+    $workDir = ""
+
+    if ($target -match '\.lnk$') {
+        $ws = $null
+        try {
+            $ws = New-Object -ComObject WScript.Shell
+            $sc = $ws.CreateShortcut($target)
+            if ($null -ne $sc -and (-not [string]::IsNullOrWhiteSpace($sc.TargetPath)) -and (Test-Path -LiteralPath $sc.TargetPath)) {
+                $target  = [string]$sc.TargetPath
+                $argStr  = [string]$sc.Arguments
+                $workDir = [string]$sc.WorkingDirectory
+            }
+        } catch {} finally {
+            if ($null -ne $ws) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) } catch {} }
+        }
+    }
+
+    if ($target -match '\.exe$' -and (Test-Path -LiteralPath $target -PathType Leaf)) {
+        if ([string]::IsNullOrWhiteSpace($workDir)) { $workDir = Split-Path -Path $target -Parent }
+        if ([SystemToolsHelper]::StartProcessNormal($target, $argStr, $workDir)) {
+            return
+        }
+    }
+
+    # 폴더/바로가기/문서 또는 폴백: 비관리자 explorer.exe 셸을 통해 일반 사용자 권한으로 실행
+    Start-Process -FilePath "explorer.exe" -ArgumentList ('"' + $FilePath + '"') -ErrorAction Stop
+}
+
+function Start-DockAppAdmin([string]$FilePath) {
+    if ([string]::IsNullOrWhiteSpace($FilePath) -or (-not (Test-Path -LiteralPath $FilePath))) {
+        throw "프로그램 경로를 찾을 수 없습니다:`n$FilePath"
+    }
+    Start-Process -FilePath $FilePath -Verb RunAs -ErrorAction Stop
+}
+
 function Show-DockWindowSwitcher {
     param($DockCtx, $AnchorBtn, $Item, $Windows)
     if ($null -eq $DockCtx -or $null -eq $Item) { return }
@@ -11660,7 +11830,7 @@ function Show-DockWindowSwitcher {
         try {
             $t = $s.Tag
             if (-not [string]::IsNullOrWhiteSpace($t.Path) -and (Test-Path -LiteralPath $t.Path)) {
-                Start-Process -FilePath $t.Path -ErrorAction Stop
+                Start-DockAppNormal $t.Path
             }
             if ($null -ne $t.SwWin) { $t.SwWin.Close() }
         } catch {}
@@ -12271,17 +12441,29 @@ function Toggle-AppDockOverlay {
 
         if ($null -ne $targetItem) {
             $miRun = New-Object System.Windows.Controls.MenuItem
-            $miRun.Header = "▶  '$($targetItem.Name)' 새 창으로 실행"
+            $miRun.Header = "▶  '$($targetItem.Name)' 새 창으로 실행 (일반)"
             $miRun.FontWeight = [System.Windows.FontWeights]::Bold
             $miRun.Tag = @{ Item = $targetItem }
             $miRun.Add_Click({
                 param($s, $e)
                 try {
                     $p = [string]$s.Tag.Item.Path
-                    if (Test-Path -LiteralPath $p) { Start-Process -FilePath $p }
+                    Start-DockAppNormal $p
                 } catch {}
             })
             [void]$cm.Items.Add($miRun)
+
+            $miRunAdmin = New-Object System.Windows.Controls.MenuItem
+            $miRunAdmin.Header = "🛡  '$($targetItem.Name)' 관리자 권한으로 실행"
+            $miRunAdmin.Tag = @{ Item = $targetItem }
+            $miRunAdmin.Add_Click({
+                param($s, $e)
+                try {
+                    $p = [string]$s.Tag.Item.Path
+                    Start-DockAppAdmin $p
+                } catch {}
+            })
+            [void]$cm.Items.Add($miRunAdmin)
 
             if ($targetIdx -gt 0) {
                 $miLeft = New-Object System.Windows.Controls.MenuItem
@@ -12638,7 +12820,7 @@ function Toggle-AppDockOverlay {
                                         return
                                     }
                                 }
-                                if (Test-Path -LiteralPath $t.App.ExePath) { Start-Process -FilePath $t.App.ExePath -ErrorAction Stop }
+                                if (Test-Path -LiteralPath $t.App.ExePath) { Start-DockAppNormal $t.App.ExePath }
                             } catch {}
                         })
                         $rBtn.Add_MouseRightButtonUp({
@@ -12666,10 +12848,16 @@ function Toggle-AppDockOverlay {
                                 [void]$cm.Items.Add($miPin)
 
                                 $miNew = New-Object System.Windows.Controls.MenuItem
-                                $miNew.Header = "▶  '$($t.App.DisplayName)' 새 창으로 실행"
+                                $miNew.Header = "▶  '$($t.App.DisplayName)' 새 창으로 실행 (일반)"
                                 $miNew.Tag = $t.App.ExePath
-                                $miNew.Add_Click({ param($ms, $me); try { if (Test-Path -LiteralPath $ms.Tag) { Start-Process -FilePath $ms.Tag } } catch {} })
+                                $miNew.Add_Click({ param($ms, $me); try { Start-DockAppNormal $ms.Tag } catch {} })
                                 [void]$cm.Items.Add($miNew)
+
+                                $miAdm = New-Object System.Windows.Controls.MenuItem
+                                $miAdm.Header = "🛡  '$($t.App.DisplayName)' 관리자 권한으로 실행"
+                                $miAdm.Tag = $t.App.ExePath
+                                $miAdm.Add_Click({ param($ms, $me); try { Start-DockAppAdmin $ms.Tag } catch {} })
+                                [void]$cm.Items.Add($miAdm)
 
                                 $cm.PlacementTarget = $s
                                 $cm.IsOpen = $true
@@ -12877,7 +13065,7 @@ function Toggle-AppDockOverlay {
                     $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $bounce)
 
                     if (-not [string]::IsNullOrWhiteSpace($p) -and (Test-Path -LiteralPath $p)) {
-                        Start-Process -FilePath $p -ErrorAction Stop
+                        Start-DockAppNormal $p
                     } else {
                         [System.Windows.MessageBox]::Show("프로그램 경로를 찾을 수 없습니다:`n$p", "실행 실패", "OK", "Warning")
                     }

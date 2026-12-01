@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9.1 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -628,6 +628,102 @@ public class SystemToolsHelper {
             }, IntPtr.Zero);
         } catch {}
         return ordered.ToArray();
+    }
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetShellWindow();
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    public static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    public static extern bool DuplicateTokenEx(
+        IntPtr hExistingToken,
+        uint dwDesiredAccess,
+        IntPtr lpTokenAttributes,
+        int ImpersonationLevel,
+        int TokenType,
+        out IntPtr phNewToken);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct STARTUPINFO {
+        public int cb;
+        public string lpReserved;
+        public string lpDesktop;
+        public string lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_INFORMATION {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern bool CreateProcessWithTokenW(
+        IntPtr hToken,
+        uint dwLogonFlags,
+        string lpApplicationName,
+        string lpCommandLine,
+        uint dwCreationFlags,
+        IntPtr lpEnvironment,
+        string lpCurrentDirectory,
+        ref STARTUPINFO lpStartupInfo,
+        out PROCESS_INFORMATION lpProcessInformation);
+
+    public static bool StartProcessNormal(string filePath, string arguments, string workingDir) {
+        if (string.IsNullOrEmpty(filePath)) return false;
+        IntPtr hShellProc = IntPtr.Zero;
+        IntPtr hShellToken = IntPtr.Zero;
+        IntPtr hPrimaryToken = IntPtr.Zero;
+        try {
+            IntPtr hShellWnd = GetShellWindow();
+            if (hShellWnd != IntPtr.Zero) {
+                uint shellPid = 0;
+                GetWindowThreadProcessId(hShellWnd, out shellPid);
+                if (shellPid != 0) {
+                    hShellProc = OpenProcess(0x0400, false, shellPid); // PROCESS_QUERY_INFORMATION
+                    if (hShellProc != IntPtr.Zero && OpenProcessToken(hShellProc, 0x0002, out hShellToken)) { // TOKEN_DUPLICATE
+                        if (DuplicateTokenEx(hShellToken, 0x018B, IntPtr.Zero, 2, 1, out hPrimaryToken)) {
+                            STARTUPINFO si = new STARTUPINFO();
+                            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+                            PROCESS_INFORMATION pi = new PROCESS_INFORMATION();
+                            string cmdLine = "\"" + filePath + "\"";
+                            if (!string.IsNullOrEmpty(arguments)) {
+                                cmdLine += " " + arguments;
+                            }
+                            string dir = !string.IsNullOrEmpty(workingDir) ? workingDir : System.IO.Path.GetDirectoryName(filePath);
+                            if (CreateProcessWithTokenW(hPrimaryToken, 0, filePath, cmdLine, 0, IntPtr.Zero, dir, ref si, out pi)) {
+                                if (pi.hProcess != IntPtr.Zero) { try { CloseHandle(pi.hProcess); } catch {} }
+                                if (pi.hThread != IntPtr.Zero) { try { CloseHandle(pi.hThread); } catch {} }
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch {} finally {
+            if (hPrimaryToken != IntPtr.Zero) { try { CloseHandle(hPrimaryToken); } catch {} }
+            if (hShellToken != IntPtr.Zero) { try { CloseHandle(hShellToken); } catch {} }
+            if (hShellProc != IntPtr.Zero) { try { CloseHandle(hShellProc); } catch {} }
+        }
+        return false;
     }
 }
 "@

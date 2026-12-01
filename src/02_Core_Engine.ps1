@@ -1081,7 +1081,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.9.0.0"
+        $data["AppVersion"]     = "7.9.1.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -1653,10 +1653,11 @@ $window.Add_Closing({
     }
 
     if ($exitRes.Action -eq "HudOnly") {
-        # 이미 떠 있는 HUD/앱 독을 깜빡임 없이 그대로 유지하고 메인 창만 종료
+        # 이미 떠 있는 HUD/앱 독(현재 프로세스 또는 기존 위젯 프로세스)을 깜빡임 없이 그대로 유지하고 메인 창만 종료
         $hudOn  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible)
         $dockOn = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible)
-        if (-not $hudOn -and -not $dockOn) {
+        $siblingAlive = (Test-SiblingOptimizerRunning)
+        if (-not $hudOn -and -not $dockOn -and (-not $siblingAlive)) {
             try { Toggle-SystemHudOverlay } catch {}
             try { Toggle-AppDockOverlay } catch {}
         }
@@ -1701,6 +1702,9 @@ $window.Add_Closed({
     try { if ($null -ne $SyncHash.HudTimer) { $SyncHash.HudTimer.Stop() } } catch {}
     try { if ($null -ne $SyncHash.HudWindow -and $SyncHash.HudWindow.IsVisible) { $SyncHash.HudWindow.Close() } } catch {}
     try { if ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible) { $SyncHash.DockWindow.Close() } } catch {}
+    if (-not $keepAlive) {
+        Stop-SiblingOptimizerProcesses
+    }
     try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch {}
 })
 
@@ -1755,7 +1759,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9.1 Pro)"
     Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
@@ -2190,7 +2194,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.9.0.0"
+$script:AppVersion = "7.9.1.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -2473,6 +2477,35 @@ function Open-MainWindowOrRelaunch {
                 $SyncRef.Window.WindowState = [System.Windows.WindowState]::Normal
             }
             $SyncRef.Window.Activate() | Out-Null
+        }
+    } catch {}
+}
+
+function Test-SiblingOptimizerRunning {
+    try {
+        $selfPid = [System.Diagnostics.Process]::GetCurrentProcess().Id
+        $exeOthers = @(Get-Process -Name "Win11_Optimizer_Pro" -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $selfPid })
+        if ($exeOthers.Count -gt 0) { return $true }
+        $psOthers = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessId -ne $selfPid -and $_.CommandLine -match 'Win11_Optimizer_GUI\.ps1'
+        })
+        if ($psOthers.Count -gt 0) { return $true }
+    } catch {}
+    return $false
+}
+
+function Stop-SiblingOptimizerProcesses {
+    try {
+        $selfPid = [System.Diagnostics.Process]::GetCurrentProcess().Id
+        $exeOthers = @(Get-Process -Name "Win11_Optimizer_Pro" -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $selfPid })
+        foreach ($p in $exeOthers) {
+            try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
+        }
+        $psOthers = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessId -ne $selfPid -and $_.CommandLine -match 'Win11_Optimizer_GUI\.ps1'
+        })
+        foreach ($p in $psOthers) {
+            try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
         }
     } catch {}
 }

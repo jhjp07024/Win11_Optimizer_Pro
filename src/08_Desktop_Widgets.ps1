@@ -980,6 +980,47 @@ function Get-DockProcessName([string]$FilePath) {
     }
 }
 
+function Start-DockAppNormal([string]$FilePath) {
+    if ([string]::IsNullOrWhiteSpace($FilePath) -or (-not (Test-Path -LiteralPath $FilePath))) {
+        throw "프로그램 경로를 찾을 수 없습니다:`n$FilePath"
+    }
+    $target  = $FilePath
+    $argStr  = ""
+    $workDir = ""
+
+    if ($target -match '\.lnk$') {
+        $ws = $null
+        try {
+            $ws = New-Object -ComObject WScript.Shell
+            $sc = $ws.CreateShortcut($target)
+            if ($null -ne $sc -and (-not [string]::IsNullOrWhiteSpace($sc.TargetPath)) -and (Test-Path -LiteralPath $sc.TargetPath)) {
+                $target  = [string]$sc.TargetPath
+                $argStr  = [string]$sc.Arguments
+                $workDir = [string]$sc.WorkingDirectory
+            }
+        } catch {} finally {
+            if ($null -ne $ws) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) } catch {} }
+        }
+    }
+
+    if ($target -match '\.exe$' -and (Test-Path -LiteralPath $target -PathType Leaf)) {
+        if ([string]::IsNullOrWhiteSpace($workDir)) { $workDir = Split-Path -Path $target -Parent }
+        if ([SystemToolsHelper]::StartProcessNormal($target, $argStr, $workDir)) {
+            return
+        }
+    }
+
+    # 폴더/바로가기/문서 또는 폴백: 비관리자 explorer.exe 셸을 통해 일반 사용자 권한으로 실행
+    Start-Process -FilePath "explorer.exe" -ArgumentList ('"' + $FilePath + '"') -ErrorAction Stop
+}
+
+function Start-DockAppAdmin([string]$FilePath) {
+    if ([string]::IsNullOrWhiteSpace($FilePath) -or (-not (Test-Path -LiteralPath $FilePath))) {
+        throw "프로그램 경로를 찾을 수 없습니다:`n$FilePath"
+    }
+    Start-Process -FilePath $FilePath -Verb RunAs -ErrorAction Stop
+}
+
 function Show-DockWindowSwitcher {
     param($DockCtx, $AnchorBtn, $Item, $Windows)
     if ($null -eq $DockCtx -or $null -eq $Item) { return }
@@ -1107,7 +1148,7 @@ function Show-DockWindowSwitcher {
         try {
             $t = $s.Tag
             if (-not [string]::IsNullOrWhiteSpace($t.Path) -and (Test-Path -LiteralPath $t.Path)) {
-                Start-Process -FilePath $t.Path -ErrorAction Stop
+                Start-DockAppNormal $t.Path
             }
             if ($null -ne $t.SwWin) { $t.SwWin.Close() }
         } catch {}
@@ -1718,17 +1759,29 @@ function Toggle-AppDockOverlay {
 
         if ($null -ne $targetItem) {
             $miRun = New-Object System.Windows.Controls.MenuItem
-            $miRun.Header = "▶  '$($targetItem.Name)' 새 창으로 실행"
+            $miRun.Header = "▶  '$($targetItem.Name)' 새 창으로 실행 (일반)"
             $miRun.FontWeight = [System.Windows.FontWeights]::Bold
             $miRun.Tag = @{ Item = $targetItem }
             $miRun.Add_Click({
                 param($s, $e)
                 try {
                     $p = [string]$s.Tag.Item.Path
-                    if (Test-Path -LiteralPath $p) { Start-Process -FilePath $p }
+                    Start-DockAppNormal $p
                 } catch {}
             })
             [void]$cm.Items.Add($miRun)
+
+            $miRunAdmin = New-Object System.Windows.Controls.MenuItem
+            $miRunAdmin.Header = "🛡  '$($targetItem.Name)' 관리자 권한으로 실행"
+            $miRunAdmin.Tag = @{ Item = $targetItem }
+            $miRunAdmin.Add_Click({
+                param($s, $e)
+                try {
+                    $p = [string]$s.Tag.Item.Path
+                    Start-DockAppAdmin $p
+                } catch {}
+            })
+            [void]$cm.Items.Add($miRunAdmin)
 
             if ($targetIdx -gt 0) {
                 $miLeft = New-Object System.Windows.Controls.MenuItem
@@ -2085,7 +2138,7 @@ function Toggle-AppDockOverlay {
                                         return
                                     }
                                 }
-                                if (Test-Path -LiteralPath $t.App.ExePath) { Start-Process -FilePath $t.App.ExePath -ErrorAction Stop }
+                                if (Test-Path -LiteralPath $t.App.ExePath) { Start-DockAppNormal $t.App.ExePath }
                             } catch {}
                         })
                         $rBtn.Add_MouseRightButtonUp({
@@ -2113,10 +2166,16 @@ function Toggle-AppDockOverlay {
                                 [void]$cm.Items.Add($miPin)
 
                                 $miNew = New-Object System.Windows.Controls.MenuItem
-                                $miNew.Header = "▶  '$($t.App.DisplayName)' 새 창으로 실행"
+                                $miNew.Header = "▶  '$($t.App.DisplayName)' 새 창으로 실행 (일반)"
                                 $miNew.Tag = $t.App.ExePath
-                                $miNew.Add_Click({ param($ms, $me); try { if (Test-Path -LiteralPath $ms.Tag) { Start-Process -FilePath $ms.Tag } } catch {} })
+                                $miNew.Add_Click({ param($ms, $me); try { Start-DockAppNormal $ms.Tag } catch {} })
                                 [void]$cm.Items.Add($miNew)
+
+                                $miAdm = New-Object System.Windows.Controls.MenuItem
+                                $miAdm.Header = "🛡  '$($t.App.DisplayName)' 관리자 권한으로 실행"
+                                $miAdm.Tag = $t.App.ExePath
+                                $miAdm.Add_Click({ param($ms, $me); try { Start-DockAppAdmin $ms.Tag } catch {} })
+                                [void]$cm.Items.Add($miAdm)
 
                                 $cm.PlacementTarget = $s
                                 $cm.IsOpen = $true
@@ -2324,7 +2383,7 @@ function Toggle-AppDockOverlay {
                     $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $bounce)
 
                     if (-not [string]::IsNullOrWhiteSpace($p) -and (Test-Path -LiteralPath $p)) {
-                        Start-Process -FilePath $p -ErrorAction Stop
+                        Start-DockAppNormal $p
                     } else {
                         [System.Windows.MessageBox]::Show("프로그램 경로를 찾을 수 없습니다:`n$p", "실행 실패", "OK", "Warning")
                     }
