@@ -10,10 +10,10 @@
     .\build.ps1                 # 번들링 + 검증 + 네이티브 C# EXE & 포터블 ZIP 빌드
     .\build.ps1 -SkipExe        # 번들링 + 검증만 수행
     .\build.ps1 -PortableOnly   # 번들링 + 검증 + 포터블 ZIP만 생성
-    .\build.ps1 -Version 7.9.2.0
+    .\build.ps1 -Version 7.9.3.0
 #>
 param(
-    [string]$Version = "7.9.2.0",
+    [string]$Version = "7.9.3.0",
     [switch]$SkipExe,
     [switch]$PortableOnly,
     [switch]$PublishRelease,
@@ -196,6 +196,7 @@ if (-not $PortableOnly) {
     }
 
     $tmpAsmInfo = Join-Path $env:TEMP ("w11opt_asminfo_" + [Guid]::NewGuid().ToString("N") + ".cs")
+    $tmpWin32Cs = Join-Path $env:TEMP ("w11opt_win32_" + [Guid]::NewGuid().ToString("N") + ".cs")
     $asmInfoCs = @"
 using System.Reflection;
 [assembly: AssemblyTitle("Win11_Optimizer_Pro")]
@@ -209,6 +210,14 @@ using System.Reflection;
 "@
     try {
         [System.IO.File]::WriteAllText($tmpAsmInfo, $asmInfoCs, $utf8Bom)
+        # src/00_Init_And_Win32.ps1의 Win32 C# 클래스를 EXE에 사전 컴파일(AOT)해 런타임 Add-Type(csc.exe) 1초 지연 제거
+        $initRaw = [System.IO.File]::ReadAllText((Join-Path $SrcDir "00_Init_And_Win32.ps1"), [System.Text.Encoding]::UTF8)
+        $mWin32  = [regex]::Match($initRaw, '\$win32Code\s*=\s*@"\r?\n([\s\S]*?)\r?\n"@')
+        $extraCs = @()
+        if ($mWin32.Success) {
+            [System.IO.File]::WriteAllText($tmpWin32Cs, $mWin32.Groups[1].Value, $utf8Bom)
+            $extraCs = @($tmpWin32Cs)
+        }
         $cscArgs = @(
             "/nologo",
             "/target:winexe",
@@ -223,13 +232,14 @@ using System.Reflection;
             "/out:$ExePath",
             $hostCs,
             $tmpAsmInfo
-        )
+        ) + $extraCs
         $cscOut = & $cscExe @cscArgs 2>&1
         if ($LASTEXITCODE -ne 0) {
             throw "C# 네이티브 EXE 컴파일 실패:`n$($cscOut -join "`n")"
         }
     } finally {
         Remove-Item -LiteralPath $tmpAsmInfo -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tmpWin32Cs -Force -ErrorAction SilentlyContinue
     }
 
     if (-not [string]::IsNullOrWhiteSpace($SignThumbprint)) {

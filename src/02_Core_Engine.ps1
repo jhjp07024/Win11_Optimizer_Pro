@@ -1081,7 +1081,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.9.2.0"
+        $data["AppVersion"]     = "7.9.3.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -1653,7 +1653,7 @@ $window.Add_Closing({
     }
 
     if ($exitRes.Action -eq "HudOnly") {
-        # 이미 떠 있는 HUD/앱 독(현재 프로세스 또는 기존 위젯 프로세스)을 깜빡임 없이 그대로 유지하고 메인 창만 종료
+        # 이미 떠 있는 HUD/앱 독을 깜빡임 없이 유지하고 메인 창은 메모리에서 숨김 -> '메인 열기' 0.02초 즉시 복원
         $hudOn  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible)
         $dockOn = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible)
         $siblingAlive = (Test-SiblingOptimizerRunning)
@@ -1661,9 +1661,19 @@ $window.Add_Closing({
             try { Toggle-SystemHudOverlay } catch {}
             try { Toggle-AppDockOverlay } catch {}
         }
-        $SyncHash.KeepWidgetsOnClose = $true
-        $SyncHash.ForceExit = $true
-        Write-UiLog "[위젯 유지] HUD/앱 독을 깜빡임 없이 유지하고 메인 창만 종료합니다."
+        $hudOn  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible)
+        $dockOn = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible)
+        if ($hudOn -or $dockOn) {
+            $e.Cancel = $true
+            $SyncHash.KeepWidgetsOnClose = $true
+            $SyncHash.MainWindowHiddenForWidgets = $true
+            $sender.Hide()
+            Write-UiLog "[위젯 유지] HUD/앱 독을 유지하고 메인 창을 숨겼습니다. (메인 열기 시 즉시 복원)"
+        } else {
+            # 이미 별도 위젯 프로세스가 떠 있던 경우 현재 메인 프로세스만 깔끔히 종료
+            $SyncHash.KeepWidgetsOnClose = $true
+            $SyncHash.ForceExit = $true
+        }
     } elseif ($exitRes.Action -eq "Tray") {
         $e.Cancel = $true
         $trayObj = Ensure-SystemTrayIcon
@@ -1749,18 +1759,14 @@ $window.Add_SourceInitialized({
     } catch {}
 })
 
-# 창이 완전히 렌더링된 후 초기 상태 확인 및 이벤트 바인딩
+# 창이 완전히 렌더링된 후 초기 상태 확인 및 이벤트 바인딩 (무거운 WMI/Defender/스케줄러 조회는 백그라운드 지연 실행)
 $script:HasScannedApps = $false
 $window.Add_ContentRendered({
-    Update-DefenderStatus | Out-Null
     Load-UserConfig -silent $true | Out-Null
-    Update-OptimizationStatusBadges
-    Update-SchedulerStatus
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9.2 Pro)"
-    Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9.3 Pro)"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
     $MainTabControl.Add_SelectionChanged({
@@ -1769,6 +1775,14 @@ $window.Add_ContentRendered({
             Scan-InstalledAppsStatus -SilentIfBusy $true
         }
     })
+
+    # 창이 화면에 즉시 표시된 직후 백그라운드 우선순위로 상태 배지·Defender·스케줄러·하드웨어 감지 수행
+    $window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [Action]{
+        try { Update-OptimizationStatusBadges } catch {}
+        try { Update-DefenderStatus | Out-Null } catch {}
+        try { Update-SchedulerStatus } catch {}
+        try { Start-AsyncHardwareDetect } catch {}
+    }) | Out-Null
 })
 
 
@@ -2194,7 +2208,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.9.2.0"
+$script:AppVersion = "7.9.3.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -2472,6 +2486,7 @@ function Open-MainWindowOrRelaunch {
                 Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$guiPs1`""
             }
         } else {
+            $SyncRef.MainWindowHiddenForWidgets = $false
             $SyncRef.Window.Show()
             if ($SyncRef.Window.WindowState -eq [System.Windows.WindowState]::Minimized) {
                 $SyncRef.Window.WindowState = [System.Windows.WindowState]::Normal

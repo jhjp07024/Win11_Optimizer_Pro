@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9.2 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9.3 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -724,6 +724,116 @@ public class SystemToolsHelper {
             if (hShellProc != IntPtr.Zero) { try { CloseHandle(hShellProc); } catch {} }
         }
         return false;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DWM_THUMBNAIL_PROPERTIES {
+        public uint dwFlags;
+        public RECT rcDestination;
+        public RECT rcSource;
+        public byte opacity;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fVisible;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fSourceClientAreaOnly;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE_STRUCT {
+        public int cx;
+        public int cy;
+    }
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmRegisterThumbnail(IntPtr hwndDestination, IntPtr hwndSource, out IntPtr phThumbnailId);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmUnregisterThumbnail(IntPtr hThumbnailId);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmUpdateThumbnailProperties(IntPtr hThumbnailId, ref DWM_THUMBNAIL_PROPERTIES ptnProperties);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmQueryThumbnailSourceSize(IntPtr hThumbnailId, out SIZE_STRUCT pSize);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    public static void SetWindowRoundedCorners(long hwndVal) {
+        try {
+            IntPtr hWnd = new IntPtr(hwndVal);
+            if (hWnd == IntPtr.Zero) return;
+            int pref = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(hWnd, 33, ref pref, 4);
+        } catch {}
+    }
+
+    public static long RegisterLiveThumbnail(long destHwndVal, long srcHwndVal, int left, int top, int right, int bottom) {
+        try {
+            IntPtr dest = new IntPtr(destHwndVal);
+            IntPtr src  = new IntPtr(srcHwndVal);
+            if (dest == IntPtr.Zero || src == IntPtr.Zero) return 0;
+            IntPtr hThumb = IntPtr.Zero;
+            int hr = DwmRegisterThumbnail(dest, src, out hThumb);
+            if (hr != 0 || hThumb == IntPtr.Zero) return 0;
+
+            int boxW = right - left;
+            int boxH = bottom - top;
+            if (boxW <= 4 || boxH <= 4) {
+                DwmUnregisterThumbnail(hThumb);
+                return 0;
+            }
+
+            int dstL = left, dstT = top, dstR = right, dstB = bottom;
+            SIZE_STRUCT srcSz = new SIZE_STRUCT();
+            if (DwmQueryThumbnailSourceSize(hThumb, out srcSz) == 0 && srcSz.cx > 0 && srcSz.cy > 0) {
+                double scaleX = (double)boxW / (double)srcSz.cx;
+                double scaleY = (double)boxH / (double)srcSz.cy;
+                double sc = (scaleX < scaleY) ? scaleX : scaleY;
+                int fitW = (int)Math.Round(srcSz.cx * sc);
+                int fitH = (int)Math.Round(srcSz.cy * sc);
+                if (fitW < 8) fitW = 8;
+                if (fitH < 8) fitH = 8;
+                dstL = left + (boxW - fitW) / 2;
+                dstT = top + (boxH - fitH) / 2;
+                dstR = dstL + fitW;
+                dstB = dstT + fitH;
+            }
+
+            DWM_THUMBNAIL_PROPERTIES props = new DWM_THUMBNAIL_PROPERTIES();
+            props.dwFlags = 0x1 | 0x4 | 0x8 | 0x10;
+            props.rcDestination = new RECT();
+            props.rcDestination.Left = dstL;
+            props.rcDestination.Top = dstT;
+            props.rcDestination.Right = dstR;
+            props.rcDestination.Bottom = dstB;
+            props.opacity = 255;
+            props.fVisible = true;
+            props.fSourceClientAreaOnly = false;
+            DwmUpdateThumbnailProperties(hThumb, ref props);
+            return hThumb.ToInt64();
+        } catch {
+            return 0;
+        }
+    }
+
+    public static void UnregisterLiveThumbnail(long thumbIdVal) {
+        try {
+            if (thumbIdVal != 0) {
+                DwmUnregisterThumbnail(new IntPtr(thumbIdVal));
+            }
+        } catch {}
+    }
+
+    public static void CloseWindowGracefully(long hwndVal) {
+        try {
+            if (hwndVal != 0) {
+                PostMessage(new IntPtr(hwndVal), 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+            }
+        } catch {}
     }
 }
 "@

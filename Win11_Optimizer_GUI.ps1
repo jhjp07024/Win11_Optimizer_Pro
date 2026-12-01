@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9.2 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v7.9.3 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -728,6 +728,116 @@ public class SystemToolsHelper {
         }
         return false;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DWM_THUMBNAIL_PROPERTIES {
+        public uint dwFlags;
+        public RECT rcDestination;
+        public RECT rcSource;
+        public byte opacity;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fVisible;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fSourceClientAreaOnly;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE_STRUCT {
+        public int cx;
+        public int cy;
+    }
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmRegisterThumbnail(IntPtr hwndDestination, IntPtr hwndSource, out IntPtr phThumbnailId);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmUnregisterThumbnail(IntPtr hThumbnailId);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmUpdateThumbnailProperties(IntPtr hThumbnailId, ref DWM_THUMBNAIL_PROPERTIES ptnProperties);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmQueryThumbnailSourceSize(IntPtr hThumbnailId, out SIZE_STRUCT pSize);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    public static void SetWindowRoundedCorners(long hwndVal) {
+        try {
+            IntPtr hWnd = new IntPtr(hwndVal);
+            if (hWnd == IntPtr.Zero) return;
+            int pref = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(hWnd, 33, ref pref, 4);
+        } catch {}
+    }
+
+    public static long RegisterLiveThumbnail(long destHwndVal, long srcHwndVal, int left, int top, int right, int bottom) {
+        try {
+            IntPtr dest = new IntPtr(destHwndVal);
+            IntPtr src  = new IntPtr(srcHwndVal);
+            if (dest == IntPtr.Zero || src == IntPtr.Zero) return 0;
+            IntPtr hThumb = IntPtr.Zero;
+            int hr = DwmRegisterThumbnail(dest, src, out hThumb);
+            if (hr != 0 || hThumb == IntPtr.Zero) return 0;
+
+            int boxW = right - left;
+            int boxH = bottom - top;
+            if (boxW <= 4 || boxH <= 4) {
+                DwmUnregisterThumbnail(hThumb);
+                return 0;
+            }
+
+            int dstL = left, dstT = top, dstR = right, dstB = bottom;
+            SIZE_STRUCT srcSz = new SIZE_STRUCT();
+            if (DwmQueryThumbnailSourceSize(hThumb, out srcSz) == 0 && srcSz.cx > 0 && srcSz.cy > 0) {
+                double scaleX = (double)boxW / (double)srcSz.cx;
+                double scaleY = (double)boxH / (double)srcSz.cy;
+                double sc = (scaleX < scaleY) ? scaleX : scaleY;
+                int fitW = (int)Math.Round(srcSz.cx * sc);
+                int fitH = (int)Math.Round(srcSz.cy * sc);
+                if (fitW < 8) fitW = 8;
+                if (fitH < 8) fitH = 8;
+                dstL = left + (boxW - fitW) / 2;
+                dstT = top + (boxH - fitH) / 2;
+                dstR = dstL + fitW;
+                dstB = dstT + fitH;
+            }
+
+            DWM_THUMBNAIL_PROPERTIES props = new DWM_THUMBNAIL_PROPERTIES();
+            props.dwFlags = 0x1 | 0x4 | 0x8 | 0x10;
+            props.rcDestination = new RECT();
+            props.rcDestination.Left = dstL;
+            props.rcDestination.Top = dstT;
+            props.rcDestination.Right = dstR;
+            props.rcDestination.Bottom = dstB;
+            props.opacity = 255;
+            props.fVisible = true;
+            props.fSourceClientAreaOnly = false;
+            DwmUpdateThumbnailProperties(hThumb, ref props);
+            return hThumb.ToInt64();
+        } catch {
+            return 0;
+        }
+    }
+
+    public static void UnregisterLiveThumbnail(long thumbIdVal) {
+        try {
+            if (thumbIdVal != 0) {
+                DwmUnregisterThumbnail(new IntPtr(thumbIdVal));
+            }
+        } catch {}
+    }
+
+    public static void CloseWindowGracefully(long hwndVal) {
+        try {
+            if (hwndVal != 0) {
+                PostMessage(new IntPtr(hwndVal), 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+            }
+        } catch {}
+    }
 }
 "@
 
@@ -739,7 +849,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v7.9.2.0)"
+        Title="Windows 초기 환경 최적화 (v7.9.3.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1321,7 +1431,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.9.2.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v7.9.3.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3485,7 +3595,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "7.9.2.0"
+        $data["AppVersion"]     = "7.9.3.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -4057,7 +4167,7 @@ $window.Add_Closing({
     }
 
     if ($exitRes.Action -eq "HudOnly") {
-        # 이미 떠 있는 HUD/앱 독(현재 프로세스 또는 기존 위젯 프로세스)을 깜빡임 없이 그대로 유지하고 메인 창만 종료
+        # 이미 떠 있는 HUD/앱 독을 깜빡임 없이 유지하고 메인 창은 메모리에서 숨김 -> '메인 열기' 0.02초 즉시 복원
         $hudOn  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible)
         $dockOn = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible)
         $siblingAlive = (Test-SiblingOptimizerRunning)
@@ -4065,9 +4175,19 @@ $window.Add_Closing({
             try { Toggle-SystemHudOverlay } catch {}
             try { Toggle-AppDockOverlay } catch {}
         }
-        $SyncHash.KeepWidgetsOnClose = $true
-        $SyncHash.ForceExit = $true
-        Write-UiLog "[위젯 유지] HUD/앱 독을 깜빡임 없이 유지하고 메인 창만 종료합니다."
+        $hudOn  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible)
+        $dockOn = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible)
+        if ($hudOn -or $dockOn) {
+            $e.Cancel = $true
+            $SyncHash.KeepWidgetsOnClose = $true
+            $SyncHash.MainWindowHiddenForWidgets = $true
+            $sender.Hide()
+            Write-UiLog "[위젯 유지] HUD/앱 독을 유지하고 메인 창을 숨겼습니다. (메인 열기 시 즉시 복원)"
+        } else {
+            # 이미 별도 위젯 프로세스가 떠 있던 경우 현재 메인 프로세스만 깔끔히 종료
+            $SyncHash.KeepWidgetsOnClose = $true
+            $SyncHash.ForceExit = $true
+        }
     } elseif ($exitRes.Action -eq "Tray") {
         $e.Cancel = $true
         $trayObj = Ensure-SystemTrayIcon
@@ -4153,18 +4273,14 @@ $window.Add_SourceInitialized({
     } catch {}
 })
 
-# 창이 완전히 렌더링된 후 초기 상태 확인 및 이벤트 바인딩
+# 창이 완전히 렌더링된 후 초기 상태 확인 및 이벤트 바인딩 (무거운 WMI/Defender/스케줄러 조회는 백그라운드 지연 실행)
 $script:HasScannedApps = $false
 $window.Add_ContentRendered({
-    Update-DefenderStatus | Out-Null
     Load-UserConfig -silent $true | Out-Null
-    Update-OptimizationStatusBadges
-    Update-SchedulerStatus
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9.2 Pro)"
-    Write-UiLog "하드웨어 감지 -> CPU: $cpuName | 보드: $boardName | GPU: $gpuNames"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v7.9.3 Pro)"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
     $MainTabControl.Add_SelectionChanged({
@@ -4173,6 +4289,14 @@ $window.Add_ContentRendered({
             Scan-InstalledAppsStatus -SilentIfBusy $true
         }
     })
+
+    # 창이 화면에 즉시 표시된 직후 백그라운드 우선순위로 상태 배지·Defender·스케줄러·하드웨어 감지 수행
+    $window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [Action]{
+        try { Update-OptimizationStatusBadges } catch {}
+        try { Update-DefenderStatus | Out-Null } catch {}
+        try { Update-SchedulerStatus } catch {}
+        try { Start-AsyncHardwareDetect } catch {}
+    }) | Out-Null
 })
 
 
@@ -4598,7 +4722,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "7.9.2.0"
+$script:AppVersion = "7.9.3.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -4876,6 +5000,7 @@ function Open-MainWindowOrRelaunch {
                 Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$guiPs1`""
             }
         } else {
+            $SyncRef.MainWindowHiddenForWidgets = $false
             $SyncRef.Window.Show()
             if ($SyncRef.Window.WindowState -eq [System.Windows.WindowState]::Minimized) {
                 $SyncRef.Window.WindowState = [System.Windows.WindowState]::Normal
@@ -5334,17 +5459,54 @@ $SyncHash.BtnApply.Add_Click({
 # ==============================================================================
 # 모듈 04: 탭 2 — 하드웨어 감지 · 드라이버 · 필수 앱(apps.json) · AMD 60fps
 # ==============================================================================
-# 하드웨어 사양 감지
-$cpuObj = $null; $boardObj = $null; $gpuObjs = $null
-try { $cpuObj = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
-try { $boardObj = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
-try { $gpuObjs = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch "Microsoft Basic Display" } } catch {}
+# 하드웨어 사양 감지 (비동기 백그라운드 조회 — 초기 실행 500~900ms 블로킹 제거)
+$script:cpuName   = "감지 중..."
+$script:boardName = "감지 중..."
+$script:gpuNames  = "감지 중..."
+$TxtHardwareInfo.Text = "CPU: 감지 중...`nGPU: 감지 중..."
 
-$cpuName = if ($cpuObj -and $cpuObj.Name) { $cpuObj.Name.Trim() } else { "알 수 없음" }
-$boardName = if ($boardObj) { "$($boardObj.Manufacturer) $($boardObj.Product)".Trim() } else { "알 수 없음" }
-$gpuNames = if ($gpuObjs) { ($gpuObjs.Name -join " / ") } else { "기본 디스플레이 어댑터" }
+function Start-AsyncHardwareDetect {
+    try {
+        $hwBox = [hashtable]::Synchronized(@{ Done = $false; Cpu = "알 수 없음"; Board = "알 수 없음"; Gpu = "기본 디스플레이 어댑터" })
+        $psHw = [PowerShell]::Create()
+        $null = $psHw.AddScript({
+            param($box)
+            try {
+                $cpuObj   = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
+                $boardObj = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue | Select-Object -First 1
+                $gpuObjs  = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch "Microsoft Basic Display" }
+                if ($cpuObj -and $cpuObj.Name) { $box.Cpu = $cpuObj.Name.Trim() }
+                if ($boardObj) {
+                    $bn = "$($boardObj.Manufacturer) $($boardObj.Product)".Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($bn)) { $box.Board = $bn }
+                }
+                if ($gpuObjs) { $box.Gpu = ($gpuObjs.Name -join " / ") }
+            } catch {} finally {
+                $box.Done = $true
+            }
+        }).AddArgument($hwBox)
+        $hAsync = $psHw.BeginInvoke()
 
-$TxtHardwareInfo.Text = "CPU: $cpuName`nGPU: $gpuNames"
+        $tmHw = New-Object System.Windows.Threading.DispatcherTimer
+        $tmHw.Interval = [TimeSpan]::FromMilliseconds(150)
+        $tmHw.Tag = @{ Box = $hwBox; Ps = $psHw; Handle = $hAsync; Txt = $TxtHardwareInfo }
+        $tmHw.Add_Tick({
+            param($s, $e)
+            $t = $s.Tag
+            if ($t.Box.Done -or $t.Handle.IsCompleted) {
+                $s.Stop()
+                try { $t.Ps.EndInvoke($t.Handle) | Out-Null } catch {}
+                try { $t.Ps.Dispose() } catch {}
+                $script:cpuName   = $t.Box.Cpu
+                $script:boardName = $t.Box.Board
+                $script:gpuNames  = $t.Box.Gpu
+                if ($null -ne $t.Txt) { $t.Txt.Text = "CPU: $($script:cpuName)`nGPU: $($script:gpuNames)" }
+                Write-UiLog "하드웨어 감지 -> CPU: $($script:cpuName) | 보드: $($script:boardName) | GPU: $($script:gpuNames)"
+            }
+        })
+        $tmHw.Start()
+    } catch {}
+}
 
 
 # 6. 필수 앱 동적 목록 로딩 & 설치 상태 스캔
@@ -5529,9 +5691,9 @@ $SyncHash.BtnInstallDrivers.Add_Click({
     $taskParams = @{
         DoChipset = [bool]$ChkChipsetDriver.IsChecked
         DoGpu     = [bool]$ChkGpuDriver.IsChecked
-        CpuName   = $cpuName
-        BoardName = $boardName
-        GpuNames  = $gpuNames
+        CpuName   = $script:cpuName
+        BoardName = $script:boardName
+        GpuNames  = $script:gpuNames
     }
 
     Start-BackgroundTask -Parameters $taskParams -ScriptBlock {
@@ -11535,7 +11697,7 @@ function Toggle-SystemHudOverlay {
                 $c.SyncHash.HudWindow = $null
                 $c.SyncHash.HudTimer  = $null
                 if ($null -ne $c.SyncHash.BtnToggleHud -and (-not $c.SyncHash.MainWindowClosed)) { $c.SyncHash.BtnToggleHud.Content = "HUD 모니터" }
-                if ($c.SyncHash.MainWindowClosed) {
+                if ($c.SyncHash.MainWindowClosed -or $c.SyncHash.MainWindowHiddenForWidgets) {
                     $dockAlive = ($null -ne $c.SyncHash.DockWindow -and $c.SyncHash.DockWindow.IsVisible)
                     if (-not $dockAlive) {
                         [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
@@ -11704,8 +11866,12 @@ function Start-DockAppAdmin([string]$FilePath) {
 }
 
 function Show-DockWindowSwitcher {
-    param($DockCtx, $AnchorBtn, $Item, $Windows)
+    param($DockCtx, $AnchorBtn, $Item, $Windows, [string]$ProcName = "")
     if ($null -eq $DockCtx -or $null -eq $Item) { return }
+    $normProc = if (-not [string]::IsNullOrWhiteSpace($ProcName)) { $ProcName.ToLowerInvariant() } else { (Get-DockProcessName $Item.Path).ToLowerInvariant() }
+    if ($null -ne $DockCtx.SwitcherWin -and $DockCtx.SwitcherWin.IsVisible -and $DockCtx.SwitcherProcName -eq $normProc) {
+        return
+    }
     try {
         if ($null -ne $DockCtx.SwitcherWin) {
             try { $DockCtx.SwitcherWin.Close() } catch {}
@@ -11713,33 +11879,31 @@ function Show-DockWindowSwitcher {
         }
     } catch {}
 
+    # DwmRegisterThumbnail은 비레이어드(AllowsTransparency=False) HWND에서 실시간 GPU 썸네일을 렌더링함
     [xml]$swXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="창 선택"
-        SizeToContent="WidthAndHeight" MinWidth="270" MaxWidth="370"
-        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize"
+        Title="창 미리보기"
+        WindowStartupLocation="Manual" Left="-32000" Top="-32000"
+        SizeToContent="WidthAndHeight" MaxWidth="920"
+        WindowStyle="None" AllowsTransparency="False" Background="#0F172A"
+        Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize"
         FontFamily="Malgun Gothic">
-    <Border Background="#F20F172A" BorderBrush="#8838BDF8" BorderThickness="1.3" CornerRadius="12" Padding="10,9" Margin="8">
-        <Border.Effect>
-            <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="4" Opacity="0.6"/>
-        </Border.Effect>
+    <Border Background="#0F172A" BorderBrush="#38BDF8" BorderThickness="1.3" Padding="10,8">
         <StackPanel>
             <Grid Margin="2,0,2,8">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Image x:Name="ImgSwIcon" Width="18" Height="18" Margin="0,0,7,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <Image x:Name="ImgSwIcon" Width="17" Height="17" Margin="0,0,7,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                     <TextBlock x:Name="TxtSwTitle" Text="실행 중인 창" Foreground="#F8FAFC" FontSize="12.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtSwCount" Text="" Foreground="#38BDF8" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" Margin="8,0,0,0"/>
                 </StackPanel>
-                <TextBlock x:Name="TxtSwCount" Text="" HorizontalAlignment="Right" Foreground="#38BDF8" FontSize="11" FontWeight="Bold" VerticalAlignment="Center"/>
+                <Button x:Name="BtnSwNewInstance" Content="＋ 새 창" HorizontalAlignment="Right" Height="22" Padding="9,0"
+                        Background="#0F766E" Foreground="#F0FDFA" BorderBrush="#14B8A6" BorderThickness="1"
+                        FontSize="10.5" FontWeight="Bold" Cursor="Hand"/>
             </Grid>
-            <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
-                <StackPanel x:Name="PnlSwList"/>
+            <ScrollViewer MaxWidth="892" MaxHeight="360" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <WrapPanel x:Name="PnlSwThumbs" Orientation="Horizontal" MaxWidth="892"/>
             </ScrollViewer>
-            <Border Height="1" Background="#334155" Margin="0,7,0,7"/>
-            <Button x:Name="BtnSwNewInstance" Content="＋  새 창으로 실행" Height="28"
-                    Background="#0F766E" Foreground="#F0FDFA" BorderBrush="#14B8A6" BorderThickness="1"
-                    FontSize="11.5" FontWeight="Bold" Cursor="Hand"/>
         </StackPanel>
     </Border>
 </Window>
@@ -11748,70 +11912,113 @@ function Show-DockWindowSwitcher {
     $swRdr = New-Object System.Xml.XmlNodeReader $swXaml
     $swWin = [Windows.Markup.XamlReader]::Load($swRdr)
 
-    $imgSw   = $swWin.FindName("ImgSwIcon")
-    $txtTit  = $swWin.FindName("TxtSwTitle")
-    $txtCnt  = $swWin.FindName("TxtSwCount")
-    $pnlList = $swWin.FindName("PnlSwList")
-    $btnNew  = $swWin.FindName("BtnSwNewInstance")
+    $imgSw     = $swWin.FindName("ImgSwIcon")
+    $txtTit    = $swWin.FindName("TxtSwTitle")
+    $txtCnt    = $swWin.FindName("TxtSwCount")
+    $pnlThumbs = $swWin.FindName("PnlSwThumbs")
+    $btnNew    = $swWin.FindName("BtnSwNewInstance")
 
     $txtTit.Text = [string]$Item.Name
-    $txtCnt.Text = "$($Windows.Count)개 창 실행 중"
+    $txtCnt.Text = "($($Windows.Count)개 창)"
     $ic = Get-WpfIconFromPath $Item.Path
     if ($null -ne $ic) {
         $imgSw.Source = $ic
         $imgSw.Visibility = [System.Windows.Visibility]::Visible
     }
 
-    $wIdx = 1
-    foreach ($w in @($Windows)) {
-        $wBtn = New-Object System.Windows.Controls.Button
-        $wBtn.HorizontalContentAlignment = [System.Windows.HorizontalAlignment]::Left
-        $wBtn.Padding = New-Object System.Windows.Thickness(9, 7, 9, 7)
-        $wBtn.Margin = New-Object System.Windows.Thickness(0, 0, 0, 4)
-        $wBtn.Background = (Get-FrozenBrush "#1E293B")
-        $wBtn.Foreground = (Get-FrozenBrush "#F1F5F9")
-        $wBtn.BorderBrush = (Get-FrozenBrush "#334155")
-        $wBtn.BorderThickness = New-Object System.Windows.Thickness(1)
-        $wBtn.Cursor = [System.Windows.Input.Cursors]::Hand
-        $wBtn.ToolTip = [string]$w.Title
+    $thumbSlots = New-Object System.Collections.ArrayList
+    $thumbIds   = New-Object System.Collections.ArrayList
 
-        $row = New-Object System.Windows.Controls.StackPanel
-        $row.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+    foreach ($w in @($Windows | Select-Object -First 8)) {
+        $card = New-Object System.Windows.Controls.Border
+        $card.Width = 212
+        $card.Margin = New-Object System.Windows.Thickness(4)
+        $card.Padding = New-Object System.Windows.Thickness(6, 5, 6, 6)
+        $card.CornerRadius = New-Object System.Windows.CornerRadius(7)
+        $card.Background = (Get-FrozenBrush "#1E293B")
+        $card.BorderBrush = (Get-FrozenBrush "#334155")
+        $card.BorderThickness = New-Object System.Windows.Thickness(1.2)
+        $card.Cursor = [System.Windows.Input.Cursors]::Hand
+        $card.ToolTip = [string]$w.Title
+
+        $cardStack = New-Object System.Windows.Controls.StackPanel
+
+        # 카드 상단: 상태 도트 + 창 제목 + 개별 창 닫기(✕) 버튼
+        $hdrGrid = New-Object System.Windows.Controls.Grid
+        $hdrGrid.Margin = New-Object System.Windows.Thickness(0, 0, 0, 5)
+        $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = [System.Windows.GridLength]::Auto
+        $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
+        $c2 = New-Object System.Windows.Controls.ColumnDefinition; $c2.Width = [System.Windows.GridLength]::Auto
+        [void]$hdrGrid.ColumnDefinitions.Add($c0)
+        [void]$hdrGrid.ColumnDefinitions.Add($c1)
+        [void]$hdrGrid.ColumnDefinitions.Add($c2)
 
         $dot = New-Object System.Windows.Shapes.Ellipse
-        $dot.Width = 7; $dot.Height = 7
-        $dot.Margin = New-Object System.Windows.Thickness(0, 0, 8, 0)
+        $dot.Width = 6; $dot.Height = 6
+        $dot.Margin = New-Object System.Windows.Thickness(0, 0, 5, 0)
         $dot.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
-        $dotColor = if ($w.IsMinimized) { "#94A3B8" } else { "#34D399" }
-        $dot.Fill = (Get-FrozenBrush $dotColor)
+        $dot.Fill = (Get-FrozenBrush $(if ($w.IsMinimized) { "#94A3B8" } else { "#34D399" }))
+        [System.Windows.Controls.Grid]::SetColumn($dot, 0)
 
-        $dispTitle = [string]$w.Title
-        if ($dispTitle.Length -gt 38) { $dispTitle = $dispTitle.Substring(0, 38) + "..." }
         $prefix = if ($w.IsMinimized) { "[최소화] " } else { "" }
-
         $tb = New-Object System.Windows.Controls.TextBlock
-        $tb.Text = "${wIdx}. ${prefix}${dispTitle}"
-        $tb.FontSize = 11.5
+        $tb.Text = "$prefix$([string]$w.Title)"
+        $tb.Foreground = (Get-FrozenBrush "#F1F5F9")
+        $tb.FontSize = 10.5
+        $tb.FontWeight = [System.Windows.FontWeights]::SemiBold
         $tb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
         $tb.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
-        $tb.MaxWidth = 300
+        [System.Windows.Controls.Grid]::SetColumn($tb, 1)
 
-        [void]$row.Children.Add($dot)
-        [void]$row.Children.Add($tb)
-        $wBtn.Content = $row
-
-        $wBtn.Tag = @{ Hwnd = [long]$w.Hwnd; SwWin = $swWin }
-        $wBtn.Add_MouseEnter({
+        $btnCloseWin = New-Object System.Windows.Controls.Button
+        $btnCloseWin.Content = "✕"
+        $btnCloseWin.Width = 17; $btnCloseWin.Height = 17
+        $btnCloseWin.Margin = New-Object System.Windows.Thickness(4, 0, 0, 0)
+        $btnCloseWin.Background = (Get-FrozenBrush "#334155")
+        $btnCloseWin.Foreground = (Get-FrozenBrush "#CBD5E1")
+        $btnCloseWin.BorderThickness = New-Object System.Windows.Thickness(0)
+        $btnCloseWin.FontSize = 9.5
+        $btnCloseWin.ToolTip = "이 창 닫기"
+        $btnCloseWin.Tag = @{ Hwnd = [long]$w.Hwnd; SwWin = $swWin; DockCtx = $DockCtx }
+        $btnCloseWin.Add_Click({
             param($s, $e)
-            $s.Background = (Get-FrozenBrush "#2B3D5B")
+            $e.Handled = $true
+            try {
+                $t = $s.Tag
+                [SystemToolsHelper]::CloseWindowGracefully($t.Hwnd)
+                if ($null -ne $t.SwWin) { $t.SwWin.Close() }
+                if ($null -ne $t.DockCtx) { $t.DockCtx.LastRunningSig = "" }
+            } catch {}
+        })
+        [System.Windows.Controls.Grid]::SetColumn($btnCloseWin, 2)
+
+        [void]$hdrGrid.Children.Add($dot)
+        [void]$hdrGrid.Children.Add($tb)
+        [void]$hdrGrid.Children.Add($btnCloseWin)
+
+        # 실시간 DWM 썸네일이 합성되는 슬롯 (200x118)
+        $thumbBox = New-Object System.Windows.Controls.Border
+        $thumbBox.Width = 200
+        $thumbBox.Height = 118
+        $thumbBox.Background = (Get-FrozenBrush "#090E1A")
+        $thumbBox.CornerRadius = New-Object System.Windows.CornerRadius(4)
+
+        [void]$cardStack.Children.Add($hdrGrid)
+        [void]$cardStack.Children.Add($thumbBox)
+        $card.Child = $cardStack
+
+        $card.Tag = @{ Hwnd = [long]$w.Hwnd; SwWin = $swWin }
+        $card.Add_MouseEnter({
+            param($s, $e)
+            $s.Background = (Get-FrozenBrush "#283A56")
             $s.BorderBrush = (Get-FrozenBrush "#38BDF8")
         })
-        $wBtn.Add_MouseLeave({
+        $card.Add_MouseLeave({
             param($s, $e)
             $s.Background = (Get-FrozenBrush "#1E293B")
             $s.BorderBrush = (Get-FrozenBrush "#334155")
         })
-        $wBtn.Add_Click({
+        $card.Add_MouseLeftButtonUp({
             param($s, $e)
             try {
                 $t = $s.Tag
@@ -11820,8 +12027,8 @@ function Show-DockWindowSwitcher {
             } catch {}
         })
 
-        [void]$pnlList.Children.Add($wBtn)
-        $wIdx++
+        [void]$thumbSlots.Add(@{ Box = $thumbBox; Hwnd = [long]$w.Hwnd })
+        [void]$pnlThumbs.Children.Add($card)
     }
 
     $btnNew.Tag = @{ Path = [string]$Item.Path; SwWin = $swWin }
@@ -11836,22 +12043,38 @@ function Show-DockWindowSwitcher {
         } catch {}
     })
 
-    $swWin.Tag = @{ DockCtx = $DockCtx; Anchor = $AnchorBtn }
+    $swWin.Tag = @{ DockCtx = $DockCtx; Anchor = $AnchorBtn; Slots = $thumbSlots; ThumbIds = $thumbIds }
     $swWin.Add_KeyDown({
         param($s, $e)
         if ($e.Key -eq [System.Windows.Input.Key]::Escape) { $s.Close() }
     })
-    $swWin.Add_Deactivated({
+    $swWin.Add_MouseEnter({
         param($s, $e)
-        try { $s.Close() } catch {}
+        $dc = $s.Tag.DockCtx
+        if ($null -ne $dc) {
+            $dc.LastActiveUtc = [DateTime]::UtcNow
+            if ($null -ne $dc.PreviewCloseTimer) { $dc.PreviewCloseTimer.Stop() }
+        }
+    })
+    $swWin.Add_MouseLeave({
+        param($s, $e)
+        $dc = $s.Tag.DockCtx
+        if ($null -ne $dc -and $null -ne $dc.ScheduleClosePreviewFn) {
+            & $dc.ScheduleClosePreviewFn $dc
+        }
     })
     $swWin.Add_Closed({
         param($s, $e)
         try {
+            foreach ($tid in @($s.Tag.ThumbIds)) {
+                [SystemToolsHelper]::UnregisterLiveThumbnail([long]$tid)
+            }
+            $s.Tag.ThumbIds.Clear()
             $dc = $s.Tag.DockCtx
             if ($null -ne $dc) {
                 $dc.SwitcherOpen = $false
                 $dc.SwitcherWin = $null
+                $dc.SwitcherProcName = ""
                 $dc.LastActiveUtc = [DateTime]::UtcNow
             }
         } catch {}
@@ -11878,14 +12101,32 @@ function Show-DockWindowSwitcher {
             $top  = [Math]::Max($wa.Top + 6, $topAnchor - $s.ActualHeight - 10)
             $s.Left = $left
             $s.Top  = $top
+
+            $destHwnd = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle.ToInt64()
+            [SystemToolsHelper]::SetWindowRoundedCorners($destHwnd)
+
+            $swSrc = [System.Windows.PresentationSource]::FromVisual($s)
+            $toDev = if ($null -ne $swSrc -and $null -ne $swSrc.CompositionTarget) { $swSrc.CompositionTarget.TransformToDevice } else { [System.Windows.Media.Matrix]::Identity }
+
+            foreach ($sl in @($s.Tag.Slots)) {
+                try {
+                    $box = $sl.Box
+                    $relTopLeft = $box.TransformToAncestor($s).Transform((New-Object System.Windows.Point(0, 0)))
+                    $relBotRight = $box.TransformToAncestor($s).Transform((New-Object System.Windows.Point($box.ActualWidth, $box.ActualHeight)))
+                    $p1 = $toDev.Transform($relTopLeft)
+                    $p2 = $toDev.Transform($relBotRight)
+                    $tid = [SystemToolsHelper]::RegisterLiveThumbnail($destHwnd, [long]$sl.Hwnd, [int][Math]::Round($p1.X), [int][Math]::Round($p1.Y), [int][Math]::Round($p2.X), [int][Math]::Round($p2.Y))
+                    if ($tid -ne 0) { [void]$s.Tag.ThumbIds.Add($tid) }
+                } catch {}
+            }
         } catch {}
     })
 
-    $DockCtx.SwitcherOpen = $true
-    $DockCtx.SwitcherWin  = $swWin
-    $DockCtx.LastActiveUtc = [DateTime]::UtcNow
+    $DockCtx.SwitcherOpen     = $true
+    $DockCtx.SwitcherWin      = $swWin
+    $DockCtx.SwitcherProcName = $normProc
+    $DockCtx.LastActiveUtc    = [DateTime]::UtcNow
     $swWin.Show()
-    try { $swWin.Activate() | Out-Null } catch {}
 }
 
 function Get-WpfIconFromPath([string]$FilePath) {
@@ -12237,46 +12478,54 @@ function Toggle-AppDockOverlay {
                 <Border x:Name="SepDockRunning" Width="1.2" Height="32" Background="#475569" Margin="6,0,6,0" CornerRadius="1" Visibility="Collapsed"/>
                 <StackPanel x:Name="PnlDockRunning" Orientation="Horizontal" VerticalAlignment="Center"/>
                 <Border Width="1.2" Height="36" Background="#475569" Margin="8,0,8,0" CornerRadius="1"/>
-                <Button x:Name="BtnDockOpenMain" Content="⚙" Width="44" Height="44" Margin="3,0,4,0"
-                        Background="#4F46E5" Foreground="White" BorderBrush="#818CF8" BorderThickness="1"
-                        FontSize="19" FontWeight="Bold" Cursor="Hand" ToolTip="Win11_Optimizer_Pro 메인 창 열기">
-                    <Button.RenderTransform>
-                        <TransformGroup>
-                            <ScaleTransform x:Name="ScDockOpenMain" ScaleX="1" ScaleY="1"/>
-                            <TranslateTransform x:Name="TrDockOpenMain" Y="0"/>
-                        </TransformGroup>
-                    </Button.RenderTransform>
-                </Button>
-                <Button x:Name="BtnDockTaskMgr" Content="📊" Width="44" Height="44" Margin="3,0,4,0"
-                        Background="#0369A1" Foreground="White" BorderBrush="#38BDF8" BorderThickness="1"
-                        FontSize="17" FontWeight="Bold" Cursor="Hand" ToolTip="작업 관리자 실행 (Taskmgr.exe)">
-                    <Button.RenderTransform>
-                        <TransformGroup>
-                            <ScaleTransform x:Name="ScDockTaskMgr" ScaleX="1" ScaleY="1"/>
-                            <TranslateTransform x:Name="TrDockTaskMgr" Y="0"/>
-                        </TransformGroup>
-                    </Button.RenderTransform>
-                </Button>
-                <Button x:Name="BtnDockReboot" Content="↻" Width="44" Height="44" Margin="3,0,4,0"
-                        Background="#D97706" Foreground="White" BorderBrush="#FBBF24" BorderThickness="1"
-                        FontSize="20" FontWeight="Bold" Cursor="Hand" ToolTip="PC 재부팅 (클릭 시 확인)">
-                    <Button.RenderTransform>
-                        <TransformGroup>
-                            <ScaleTransform x:Name="ScDockReboot" ScaleX="1" ScaleY="1"/>
-                            <TranslateTransform x:Name="TrDockReboot" Y="0"/>
-                        </TransformGroup>
-                    </Button.RenderTransform>
-                </Button>
-                <Button x:Name="BtnDockShutdown" Content="⏻" Width="44" Height="44" Margin="3,0,2,0"
-                        Background="#B91C1C" Foreground="White" BorderBrush="#F87171" BorderThickness="1"
-                        FontSize="18" FontWeight="Bold" Cursor="Hand" ToolTip="PC 종료 (클릭 시 확인)">
-                    <Button.RenderTransform>
-                        <TransformGroup>
-                            <ScaleTransform x:Name="ScDockShutdown" ScaleX="1" ScaleY="1"/>
-                            <TranslateTransform x:Name="TrDockShutdown" Y="0"/>
-                        </TransformGroup>
-                    </Button.RenderTransform>
-                </Button>
+                <Border x:Name="SlotDockOpenMain" Background="Transparent" Padding="3,0,4,0">
+                    <Button x:Name="BtnDockOpenMain" Content="⚙" Width="44" Height="44"
+                            Background="#4F46E5" Foreground="White" BorderBrush="#818CF8" BorderThickness="1"
+                            FontSize="19" FontWeight="Bold" Cursor="Hand" ToolTip="Win11_Optimizer_Pro 메인 창 열기">
+                        <Button.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="ScDockOpenMain" ScaleX="1" ScaleY="1"/>
+                                <TranslateTransform x:Name="TrDockOpenMain" Y="0"/>
+                            </TransformGroup>
+                        </Button.RenderTransform>
+                    </Button>
+                </Border>
+                <Border x:Name="SlotDockTaskMgr" Background="Transparent" Padding="3,0,4,0">
+                    <Button x:Name="BtnDockTaskMgr" Content="📊" Width="44" Height="44"
+                            Background="#0369A1" Foreground="White" BorderBrush="#38BDF8" BorderThickness="1"
+                            FontSize="17" FontWeight="Bold" Cursor="Hand" ToolTip="작업 관리자 실행 (Taskmgr.exe)">
+                        <Button.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="ScDockTaskMgr" ScaleX="1" ScaleY="1"/>
+                                <TranslateTransform x:Name="TrDockTaskMgr" Y="0"/>
+                            </TransformGroup>
+                        </Button.RenderTransform>
+                    </Button>
+                </Border>
+                <Border x:Name="SlotDockReboot" Background="Transparent" Padding="3,0,4,0">
+                    <Button x:Name="BtnDockReboot" Content="↻" Width="44" Height="44"
+                            Background="#D97706" Foreground="White" BorderBrush="#FBBF24" BorderThickness="1"
+                            FontSize="20" FontWeight="Bold" Cursor="Hand" ToolTip="PC 재부팅 (클릭 시 확인)">
+                        <Button.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="ScDockReboot" ScaleX="1" ScaleY="1"/>
+                                <TranslateTransform x:Name="TrDockReboot" Y="0"/>
+                            </TransformGroup>
+                        </Button.RenderTransform>
+                    </Button>
+                </Border>
+                <Border x:Name="SlotDockShutdown" Background="Transparent" Padding="3,0,2,0">
+                    <Button x:Name="BtnDockShutdown" Content="⏻" Width="44" Height="44"
+                            Background="#B91C1C" Foreground="White" BorderBrush="#F87171" BorderThickness="1"
+                            FontSize="18" FontWeight="Bold" Cursor="Hand" ToolTip="PC 종료 (클릭 시 확인)">
+                        <Button.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="ScDockShutdown" ScaleX="1" ScaleY="1"/>
+                                <TranslateTransform x:Name="TrDockShutdown" Y="0"/>
+                            </TransformGroup>
+                        </Button.RenderTransform>
+                    </Button>
+                </Border>
             </StackPanel>
         </Border>
     </StackPanel>
@@ -12314,7 +12563,11 @@ function Toggle-AppDockOverlay {
         PanelRunning = $dWin.FindName("PnlDockRunning")
         LastRunningSig = ""
         EmptyHint  = $dWin.FindName("TxtDockEmptyHint")
-        BtnOpenMain = $dWin.FindName("BtnDockOpenMain")
+        SlotOpenMain = $dWin.FindName("SlotDockOpenMain")
+        SlotTaskMgr  = $dWin.FindName("SlotDockTaskMgr")
+        SlotReboot   = $dWin.FindName("SlotDockReboot")
+        SlotShut     = $dWin.FindName("SlotDockShutdown")
+        BtnOpenMain  = $dWin.FindName("BtnDockOpenMain")
         BtnTaskMgr = $dWin.FindName("BtnDockTaskMgr")
         BtnReboot  = $dWin.FindName("BtnDockReboot")
         BtnShut    = $dWin.FindName("BtnDockShutdown")
@@ -12335,8 +12588,12 @@ function Toggle-AppDockOverlay {
         AutoHideDelaySec = [double]$dockCfg.AutoHideDelaySec
         IsHidden         = $false
         MenuOpen         = $false
-        SwitcherOpen     = $false
-        SwitcherWin      = $null
+        SwitcherOpen      = $false
+        SwitcherWin       = $null
+        SwitcherProcName  = ""
+        PreviewHoverTimer = $null
+        PreviewCloseTimer = $null
+        PendingPreview    = $null
         DialogOpen       = $false
         IsDragging       = $false
         LastActiveUtc    = [DateTime]::UtcNow
@@ -12367,12 +12624,17 @@ function Toggle-AppDockOverlay {
     $dCtx.BtnTaskMgr.RenderTransformOrigin  = New-Object System.Windows.Point(0.5, 0.9)
     $dCtx.BtnReboot.RenderTransformOrigin   = New-Object System.Windows.Point(0.5, 0.9)
     $dCtx.BtnShut.RenderTransformOrigin     = New-Object System.Windows.Point(0.5, 0.9)
-    $dCtx.BtnOpenMain.Tag = @{ Ctx = $dCtx; Scale = $dCtx.ScOpenMain; Trans = $dCtx.TrOpenMain; Label = "메인 창 열기" }
-    $dCtx.BtnTaskMgr.Tag  = @{ Ctx = $dCtx; Scale = $dCtx.ScTaskMgr;  Trans = $dCtx.TrTaskMgr;  Label = "작업 관리자" }
-    $dCtx.BtnReboot.Tag   = @{ Ctx = $dCtx; Scale = $dCtx.ScReboot;   Trans = $dCtx.TrReboot;   Label = "PC 재부팅" }
-    $dCtx.BtnShut.Tag     = @{ Ctx = $dCtx; Scale = $dCtx.ScShut;     Trans = $dCtx.TrShut;     Label = "PC 종료" }
-    foreach ($sysBtn in @($dCtx.BtnOpenMain, $dCtx.BtnTaskMgr, $dCtx.BtnReboot, $dCtx.BtnShut)) {
-        $sysBtn.Add_MouseEnter({
+    $tagOpenMain = @{ Ctx = $dCtx; Scale = $dCtx.ScOpenMain; Trans = $dCtx.TrOpenMain; Label = "메인 창 열기" }
+    $tagTaskMgr  = @{ Ctx = $dCtx; Scale = $dCtx.ScTaskMgr;  Trans = $dCtx.TrTaskMgr;  Label = "작업 관리자" }
+    $tagReboot   = @{ Ctx = $dCtx; Scale = $dCtx.ScReboot;   Trans = $dCtx.TrReboot;   Label = "PC 재부팅" }
+    $tagShut     = @{ Ctx = $dCtx; Scale = $dCtx.ScShut;     Trans = $dCtx.TrShut;     Label = "PC 종료" }
+    $dCtx.BtnOpenMain.Tag  = $tagOpenMain; $dCtx.SlotOpenMain.Tag = $tagOpenMain
+    $dCtx.BtnTaskMgr.Tag   = $tagTaskMgr;  $dCtx.SlotTaskMgr.Tag  = $tagTaskMgr
+    $dCtx.BtnReboot.Tag    = $tagReboot;   $dCtx.SlotReboot.Tag   = $tagReboot
+    $dCtx.BtnShut.Tag      = $tagShut;     $dCtx.SlotShut.Tag     = $tagShut
+    # 변형되지 않는 고정 외곽 Border 슬롯에 호버 이벤트를 연결해 우측 시스템 버튼 경계 진동 방지
+    foreach ($sysSlot in @($dCtx.SlotOpenMain, $dCtx.SlotTaskMgr, $dCtx.SlotReboot, $dCtx.SlotShut)) {
+        $sysSlot.Add_MouseEnter({
             param($s, $e)
             try {
                 $t = $s.Tag
@@ -12386,9 +12648,12 @@ function Toggle-AppDockOverlay {
                 $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $aTy)
                 $t.Ctx.HoverName.Text = $t.Label
                 $t.Ctx.HoverPill.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)))
+                if ($null -ne $t.Ctx.SwitcherWin -and $t.Ctx.SwitcherWin.IsVisible) {
+                    try { $t.Ctx.SwitcherWin.Close() } catch {}
+                }
             } catch {}
         })
-        $sysBtn.Add_MouseLeave({
+        $sysSlot.Add_MouseLeave({
             param($s, $e)
             try {
                 $t = $s.Tag
@@ -12704,10 +12969,8 @@ function Toggle-AppDockOverlay {
                     $slot.Dot.Width = 5
                     $slot.Dot.Height = 5
                     $slot.Dot.Fill = (Get-FrozenBrush "#38BDF8")
-                    if (-not $slot.IsHovered) {
-                        $slot.Dot.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
-                        $slot.Dot.Opacity = 0.0
-                    }
+                    $slot.Dot.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
+                    $slot.Dot.Opacity = 0.0
                 }
             }
 
@@ -12731,11 +12994,13 @@ function Toggle-AppDockOverlay {
                         $rStack = New-Object System.Windows.Controls.StackPanel
                         $rStack.Orientation = [System.Windows.Controls.Orientation]::Vertical
                         $rStack.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
-                        $rStack.Margin = New-Object System.Windows.Thickness(4, 0, 4, 0)
+                        $rStack.Background = [System.Windows.Media.Brushes]::Transparent
+                        $rStack.Margin = New-Object System.Windows.Thickness(0)
 
                         $rBtn = New-Object System.Windows.Controls.Button
                         $rBtn.Width = 44
                         $rBtn.Height = 44
+                        $rBtn.Margin = New-Object System.Windows.Thickness(4, 0, 4, 0)
                         $rBtn.Background = (Get-FrozenBrush "#22FFFFFF")
                         $rBtn.BorderBrush = (Get-FrozenBrush "#6634D399")
                         $rBtn.BorderThickness = New-Object System.Windows.Thickness(1)
@@ -12772,9 +13037,12 @@ function Toggle-AppDockOverlay {
                         $rDot.Opacity = 0.95
 
                         $rItem = [PSCustomObject]@{ Name = [string]$ra.DisplayName; Path = [string]$ra.ExePath }
-                        $rBtn.Tag = @{ Ctx = $c; App = $ra; Item = $rItem; Scale = $rsc; Trans = $rtr }
+                        $rTagObj = @{ Ctx = $c; App = $ra; Item = $rItem; Btn = $rBtn; Scale = $rsc; Trans = $rtr }
+                        $rBtn.Tag   = $rTagObj
+                        $rStack.Tag = $rTagObj
 
-                        $rBtn.Add_MouseEnter({
+                        # 변형되지 않는 고정 부모($rStack)에 호버 이벤트를 연결해 아이콘 경계 진동(지터) 방지
+                        $rStack.Add_MouseEnter({
                             param($s, $e)
                             try {
                                 $t = $s.Tag
@@ -12788,9 +13056,12 @@ function Toggle-AppDockOverlay {
                                 $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $aTy)
                                 $t.Ctx.HoverName.Text = if ($t.App.WindowCount -ge 2) { "$($t.App.DisplayName) ($($t.App.WindowCount)개 창)" } else { "$($t.App.DisplayName) (실행 중)" }
                                 $t.Ctx.HoverPill.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)))
+                                if ($null -ne $t.Ctx.ScheduleHoverPreviewFn) {
+                                    & $t.Ctx.ScheduleHoverPreviewFn $t.Ctx $s $t.Btn $t.Item $t.App.ProcName ([int]$t.App.WindowCount)
+                                }
                             } catch {}
                         })
-                        $rBtn.Add_MouseLeave({
+                        $rStack.Add_MouseLeave({
                             param($s, $e)
                             try {
                                 $t = $s.Tag
@@ -12799,6 +13070,9 @@ function Toggle-AppDockOverlay {
                                 $t.Scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, $dur)))
                                 $t.Trans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, $dur)))
                                 $t.Ctx.HoverPill.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, $dur)))
+                                if ($null -ne $t.Ctx.ScheduleClosePreviewFn) {
+                                    & $t.Ctx.ScheduleClosePreviewFn $t.Ctx
+                                }
                             } catch {}
                         })
                         $rBtn.Add_Click({
@@ -12880,6 +13154,83 @@ function Toggle-AppDockOverlay {
     $dCtx.HideDockFn    = $hideDockFn
     $dCtx.RefreshDotsFn = $refreshRunningDotsFn
 
+    # 다중 창 앱 마우스오버 시 200ms 후 실시간 썸네일 미리보기 표시 / 320ms 유예 후 자동 닫기
+    $prevHoverTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $prevHoverTimer.Interval = [TimeSpan]::FromMilliseconds(200)
+    $prevHoverTimer.Tag = $dCtx
+    $dCtx.PreviewHoverTimer = $prevHoverTimer
+    $prevHoverTimer.Add_Tick({
+        param($s, $e)
+        $s.Stop()
+        $c = $s.Tag
+        if ($null -eq $c -or $null -eq $c.PendingPreview) { return }
+        try {
+            $pp = $c.PendingPreview
+            $c.PendingPreview = $null
+            if ($null -ne $pp.HoverTarget -and $pp.HoverTarget.IsMouseOver -and (-not [string]::IsNullOrWhiteSpace([string]$pp.ProcName))) {
+                $wins = @([SystemToolsHelper]::GetWindowsByProcessName([string]$pp.ProcName))
+                if ($wins.Count -ge 1) {
+                    Show-DockWindowSwitcher -DockCtx $c -AnchorBtn $pp.Btn -Item $pp.Item -Windows $wins -ProcName ([string]$pp.ProcName)
+                }
+            }
+        } catch {}
+    })
+
+    $prevCloseTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $prevCloseTimer.Interval = [TimeSpan]::FromMilliseconds(120)
+    $prevCloseTimer.Tag = $dCtx
+    $dCtx.PreviewCloseTimer = $prevCloseTimer
+    $prevCloseTimer.Add_Tick({
+        param($s, $e)
+        $s.Stop()
+        $c = $s.Tag
+        if ($null -eq $c -or $null -eq $c.SwitcherWin) { return }
+        try {
+            $sw = $c.SwitcherWin
+            if (-not $sw.IsVisible) { return }
+            $curPt = [System.Windows.Forms.Cursor]::Position
+            $dipX = [double]$curPt.X; $dipY = [double]$curPt.Y
+            $pSrc = [System.Windows.PresentationSource]::FromVisual($sw)
+            if ($null -ne $pSrc -and $null -ne $pSrc.CompositionTarget) {
+                $dipPt = $pSrc.CompositionTarget.TransformFromDevice.Transform((New-Object System.Windows.Point($curPt.X, $curPt.Y)))
+                $dipX = $dipPt.X; $dipY = $dipPt.Y
+            }
+            $inSw = ($dipX -ge ($sw.Left - 4) -and $dipX -le ($sw.Left + $sw.ActualWidth + 4) -and
+                     $dipY -ge ($sw.Top - 4)  -and $dipY -le ($sw.Top + $sw.ActualHeight + 14))
+            $inTargetIcon = ($null -ne $c.SwitcherHoverTarget -and $c.SwitcherHoverTarget.IsMouseOver)
+            if (-not $inSw -and (-not $inTargetIcon)) {
+                $sw.Close()
+            }
+        } catch {}
+    })
+
+    $dCtx.ScheduleHoverPreviewFn = {
+        param($c, $hoverTarget, $btn, $item, [string]$procName, [int]$winCount)
+        if ($null -eq $c) { return }
+        if ($null -ne $c.PreviewCloseTimer) { $c.PreviewCloseTimer.Stop() }
+        if ($null -ne $c.PreviewHoverTimer) { $c.PreviewHoverTimer.Stop() }
+        if ($winCount -ge 1 -and (-not [string]::IsNullOrWhiteSpace($procName))) {
+            $c.SwitcherHoverTarget = $hoverTarget
+            $c.PendingPreview = @{ HoverTarget = $hoverTarget; Btn = $btn; Item = $item; ProcName = $procName }
+            $c.PreviewHoverTimer.Start()
+        } else {
+            $c.PendingPreview = $null
+            if ($null -ne $c.SwitcherWin -and $c.SwitcherWin.IsVisible) {
+                try { $c.SwitcherWin.Close() } catch {}
+            }
+        }
+    }
+    $dCtx.ScheduleClosePreviewFn = {
+        param($c)
+        if ($null -eq $c) { return }
+        if ($null -ne $c.PreviewHoverTimer) { $c.PreviewHoverTimer.Stop() }
+        $c.PendingPreview = $null
+        if ($null -ne $c.SwitcherWin -and $c.SwitcherWin.IsVisible -and $null -ne $c.PreviewCloseTimer) {
+            $c.PreviewCloseTimer.Stop()
+            $c.PreviewCloseTimer.Start()
+        }
+    }
+
     # macOS 파도(Wave) 확대 애니메이션 함수 (중심 아이콘 1.42x, 좌우 인접 아이콘 1.18x, 나머지 1.0x)
     $animateWaveFn = {
         param($c, [int]$hoverIdx)
@@ -12894,7 +13245,7 @@ function Toggle-AppDockOverlay {
             $slot.IsHovered = ($dist -eq 0)
             $tScale = if ($dist -eq 0) { 1.42 } elseif ($dist -eq 1) { 1.18 } else { 1.0 }
             $tY     = if ($dist -eq 0) { -12.0 } elseif ($dist -eq 1) { -5.0 } else { 0.0 }
-            $dotOp  = if ($dist -eq 0 -or $slot.WinCount -gt 0) { 1.0 } else { 0.0 }
+            $dotOp  = if ($slot.WinCount -gt 0) { 1.0 } else { 0.0 }
 
             $aSx = New-Object System.Windows.Media.Animation.DoubleAnimation($tScale, $dur)
             $aSy = New-Object System.Windows.Media.Animation.DoubleAnimation($tScale, $dur)
@@ -12931,11 +13282,13 @@ function Toggle-AppDockOverlay {
             $slotStack = New-Object System.Windows.Controls.StackPanel
             $slotStack.Orientation = [System.Windows.Controls.Orientation]::Vertical
             $slotStack.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
-            $slotStack.Margin = New-Object System.Windows.Thickness(5, 0, 5, 0)
+            $slotStack.Background = [System.Windows.Media.Brushes]::Transparent
+            $slotStack.Margin = New-Object System.Windows.Thickness(0)
 
             $btn = New-Object System.Windows.Controls.Button
             $btn.Width = 46
             $btn.Height = 46
+            $btn.Margin = New-Object System.Windows.Thickness(5, 0, 5, 0)
             $btn.Background = (Get-FrozenBrush "#28FFFFFF")
             $btn.BorderBrush = (Get-FrozenBrush "#4494A3B8")
             $btn.BorderThickness = New-Object System.Windows.Thickness(1)
@@ -12975,9 +13328,10 @@ function Toggle-AppDockOverlay {
             $dot.Margin = New-Object System.Windows.Thickness(0, 4, 0, 0)
             $dot.Opacity = 0
 
-            $slotObj = @{ Ctx = $c; Item = $item; Index = $curIdx; Scale = $sc; Trans = $tr; Dot = $dot; DragStart = $null; ProcName = (Get-DockProcessName $item.Path); WinCount = 0; IsHovered = $false }
+            $slotObj = @{ Ctx = $c; Item = $item; Index = $curIdx; Btn = $btn; Scale = $sc; Trans = $tr; Dot = $dot; DragStart = $null; ProcName = (Get-DockProcessName $item.Path); WinCount = 0; IsHovered = $false }
             [void]$c.SlotRefs.Add($slotObj)
-            $btn.Tag = $slotObj
+            $btn.Tag       = $slotObj
+            $slotStack.Tag = $slotObj
 
             # 아이콘 드래그 앤 드롭 순서 변경
             $btn.Add_PreviewMouseLeftButtonDown({
@@ -13019,18 +13373,25 @@ function Toggle-AppDockOverlay {
                 } catch {}
             })
 
-            $btn.Add_MouseEnter({
+            # 변형되지 않는 고정 슬롯($slotStack)에 호버 이벤트를 연결해 아이콘 경계 진동(지터) 방지
+            $slotStack.Add_MouseEnter({
                 param($s, $e)
                 try {
                     $t = $s.Tag
                     & $t.Ctx.WaveFn $t.Ctx $t.Index
+                    if ($null -ne $t.Ctx.ScheduleHoverPreviewFn) {
+                        & $t.Ctx.ScheduleHoverPreviewFn $t.Ctx $s $t.Btn $t.Item $t.ProcName ([int]$t.WinCount)
+                    }
                 } catch {}
             })
-            $btn.Add_MouseLeave({
+            $slotStack.Add_MouseLeave({
                 param($s, $e)
                 try {
                     $t = $s.Tag
                     & $t.Ctx.WaveFn $t.Ctx -1
+                    if ($null -ne $t.Ctx.ScheduleClosePreviewFn) {
+                        & $t.Ctx.ScheduleClosePreviewFn $t.Ctx
+                    }
                 } catch {}
             })
             $btn.Add_Click({
@@ -13245,12 +13606,14 @@ function Toggle-AppDockOverlay {
         $c = $s.Tag
         if ($null -ne $c) {
             try { if ($null -ne $c.IdleTimer) { $c.IdleTimer.Stop() } } catch {}
+            try { if ($null -ne $c.PreviewHoverTimer) { $c.PreviewHoverTimer.Stop() } } catch {}
+            try { if ($null -ne $c.PreviewCloseTimer) { $c.PreviewCloseTimer.Stop() } } catch {}
             try { if ($null -ne $c.SwitcherWin) { $c.SwitcherWin.Close() } } catch {}
         }
         if ($null -ne $c -and $null -ne $c.SyncHash) {
             $c.SyncHash.DockWindow = $null
             if ($null -ne $c.SyncHash.BtnToggleDock -and (-not $c.SyncHash.MainWindowClosed)) { $c.SyncHash.BtnToggleDock.Content = "앱 독" }
-            if ($c.SyncHash.MainWindowClosed) {
+            if ($c.SyncHash.MainWindowClosed -or $c.SyncHash.MainWindowHiddenForWidgets) {
                 $hudAlive = ($null -ne $c.SyncHash.HudWindow -and $c.SyncHash.HudWindow.IsVisible)
                 if (-not $hudAlive) {
                     try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch {}

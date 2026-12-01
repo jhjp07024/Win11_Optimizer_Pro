@@ -1,17 +1,54 @@
 ﻿# ==============================================================================
 # 모듈 04: 탭 2 — 하드웨어 감지 · 드라이버 · 필수 앱(apps.json) · AMD 60fps
 # ==============================================================================
-# 하드웨어 사양 감지
-$cpuObj = $null; $boardObj = $null; $gpuObjs = $null
-try { $cpuObj = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
-try { $boardObj = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
-try { $gpuObjs = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch "Microsoft Basic Display" } } catch {}
+# 하드웨어 사양 감지 (비동기 백그라운드 조회 — 초기 실행 500~900ms 블로킹 제거)
+$script:cpuName   = "감지 중..."
+$script:boardName = "감지 중..."
+$script:gpuNames  = "감지 중..."
+$TxtHardwareInfo.Text = "CPU: 감지 중...`nGPU: 감지 중..."
 
-$cpuName = if ($cpuObj -and $cpuObj.Name) { $cpuObj.Name.Trim() } else { "알 수 없음" }
-$boardName = if ($boardObj) { "$($boardObj.Manufacturer) $($boardObj.Product)".Trim() } else { "알 수 없음" }
-$gpuNames = if ($gpuObjs) { ($gpuObjs.Name -join " / ") } else { "기본 디스플레이 어댑터" }
+function Start-AsyncHardwareDetect {
+    try {
+        $hwBox = [hashtable]::Synchronized(@{ Done = $false; Cpu = "알 수 없음"; Board = "알 수 없음"; Gpu = "기본 디스플레이 어댑터" })
+        $psHw = [PowerShell]::Create()
+        $null = $psHw.AddScript({
+            param($box)
+            try {
+                $cpuObj   = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
+                $boardObj = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue | Select-Object -First 1
+                $gpuObjs  = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch "Microsoft Basic Display" }
+                if ($cpuObj -and $cpuObj.Name) { $box.Cpu = $cpuObj.Name.Trim() }
+                if ($boardObj) {
+                    $bn = "$($boardObj.Manufacturer) $($boardObj.Product)".Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($bn)) { $box.Board = $bn }
+                }
+                if ($gpuObjs) { $box.Gpu = ($gpuObjs.Name -join " / ") }
+            } catch {} finally {
+                $box.Done = $true
+            }
+        }).AddArgument($hwBox)
+        $hAsync = $psHw.BeginInvoke()
 
-$TxtHardwareInfo.Text = "CPU: $cpuName`nGPU: $gpuNames"
+        $tmHw = New-Object System.Windows.Threading.DispatcherTimer
+        $tmHw.Interval = [TimeSpan]::FromMilliseconds(150)
+        $tmHw.Tag = @{ Box = $hwBox; Ps = $psHw; Handle = $hAsync; Txt = $TxtHardwareInfo }
+        $tmHw.Add_Tick({
+            param($s, $e)
+            $t = $s.Tag
+            if ($t.Box.Done -or $t.Handle.IsCompleted) {
+                $s.Stop()
+                try { $t.Ps.EndInvoke($t.Handle) | Out-Null } catch {}
+                try { $t.Ps.Dispose() } catch {}
+                $script:cpuName   = $t.Box.Cpu
+                $script:boardName = $t.Box.Board
+                $script:gpuNames  = $t.Box.Gpu
+                if ($null -ne $t.Txt) { $t.Txt.Text = "CPU: $($script:cpuName)`nGPU: $($script:gpuNames)" }
+                Write-UiLog "하드웨어 감지 -> CPU: $($script:cpuName) | 보드: $($script:boardName) | GPU: $($script:gpuNames)"
+            }
+        })
+        $tmHw.Start()
+    } catch {}
+}
 
 
 # 6. 필수 앱 동적 목록 로딩 & 설치 상태 스캔
@@ -196,9 +233,9 @@ $SyncHash.BtnInstallDrivers.Add_Click({
     $taskParams = @{
         DoChipset = [bool]$ChkChipsetDriver.IsChecked
         DoGpu     = [bool]$ChkGpuDriver.IsChecked
-        CpuName   = $cpuName
-        BoardName = $boardName
-        GpuNames  = $gpuNames
+        CpuName   = $script:cpuName
+        BoardName = $script:boardName
+        GpuNames  = $script:gpuNames
     }
 
     Start-BackgroundTask -Parameters $taskParams -ScriptBlock {
