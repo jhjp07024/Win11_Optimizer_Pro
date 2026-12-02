@@ -10,10 +10,10 @@
     .\build.ps1                 # 번들링 + 검증 + 네이티브 C# EXE & 포터블 ZIP 빌드
     .\build.ps1 -SkipExe        # 번들링 + 검증만 수행
     .\build.ps1 -PortableOnly   # 번들링 + 검증 + 포터블 ZIP만 생성
-    .\build.ps1 -Version 8.1.0.0
+    .\build.ps1 -Version 8.2.0.0
 #>
 param(
-    [string]$Version = "8.1.0.0",
+    [string]$Version = "8.2.0.0",
     [switch]$SkipExe,
     [switch]$PortableOnly,
     [switch]$PublishRelease,
@@ -218,6 +218,8 @@ using System.Reflection;
             [System.IO.File]::WriteAllText($tmpWin32Cs, $mWin32.Groups[1].Value, $utf8Bom)
             $extraCs = @($tmpWin32Cs)
         }
+        $nativeCsFiles = @(Get-ChildItem -Path $hostDir -Filter "*.cs" | Sort-Object Name | Select-Object -ExpandProperty FullName)
+        $wpfDir = Join-Path $env:SystemRoot "Microsoft.NET\Framework64\v4.0.30319\WPF"
         $cscArgs = @(
             "/nologo",
             "/target:winexe",
@@ -228,11 +230,18 @@ using System.Reflection;
             "/win32manifest:$manifestPath",
             "/resource:$BundlePath,Win11_Optimizer_GUI.ps1",
             "/reference:$smaDll",
+            "/reference:System.Core.dll",
+            "/reference:System.Data.dll",
+            "/reference:System.Drawing.dll",
+            "/reference:System.Web.Extensions.dll",
             "/reference:System.Windows.Forms.dll",
-            "/out:$ExePath",
-            $hostCs,
-            $tmpAsmInfo
-        ) + $extraCs
+            "/reference:System.Xaml.dll",
+            "/reference:System.Xml.dll",
+            "/reference:$(Join-Path $wpfDir 'PresentationCore.dll')",
+            "/reference:$(Join-Path $wpfDir 'PresentationFramework.dll')",
+            "/reference:$(Join-Path $wpfDir 'WindowsBase.dll')",
+            "/out:$ExePath"
+        ) + $nativeCsFiles + @($tmpAsmInfo) + $extraCs
         $cscOut = & $cscExe @cscArgs 2>&1
         if ($LASTEXITCODE -ne 0) {
             throw "C# 네이티브 EXE 컴파일 실패:`n$($cscOut -join "`n")"

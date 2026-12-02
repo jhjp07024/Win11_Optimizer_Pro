@@ -12,6 +12,26 @@ namespace Win11OptimizerPro {
         [STAThread]
         private static int Main(string[] args) {
             try {
+                bool isHudOnly = false;
+                bool isDockOnly = false;
+                if (args != null) {
+                    foreach (string a in args) {
+                        if (string.Equals(a, "-HudOnly", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(a, "/HudOnly", StringComparison.OrdinalIgnoreCase)) {
+                            isHudOnly = true;
+                        } else if (string.Equals(a, "-DockOnly", StringComparison.OrdinalIgnoreCase) ||
+                                   string.Equals(a, "/DockOnly", StringComparison.OrdinalIgnoreCase)) {
+                            isDockOnly = true;
+                        }
+                    }
+                }
+
+                // 위젯 단독 실행 시 PowerShell 런타임을 전혀 로드하지 않고 순수 C# WPF 네이티브로 즉시 기동 (~0.1초, ~30MB RAM)
+                if (isHudOnly || isDockOnly) {
+                    NativeWidgetHost.RunStandalone(isHudOnly, isDockOnly);
+                    return 0;
+                }
+
                 string scriptText = LoadEmbeddedScript("Win11_Optimizer_GUI.ps1");
                 if (string.IsNullOrEmpty(scriptText)) {
                     MessageBox.Show(

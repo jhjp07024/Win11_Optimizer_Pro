@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.1 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.2 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -989,7 +989,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v8.1.0.0)"
+        Title="Windows 초기 환경 최적화 (v8.2.0.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1571,7 +1571,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v8.1.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v8.2.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3735,7 +3735,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "8.1.0.0"
+        $data["AppVersion"]     = "8.2.0.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -4214,6 +4214,8 @@ function Ensure-SystemTrayIcon {
         })
         $miExit.Add_Click({
             try {
+                $SyncHash.KeepWidgetsOnClose = $false
+                $SyncHash.MainWindowHiddenForWidgets = $false
                 $SyncHash.ForceExit = $true
                 if ($null -ne $SyncHash.Window) { $SyncHash.Window.Close() }
             } catch {}
@@ -4308,15 +4310,16 @@ $window.Add_Closing({
 
     if ($exitRes.Action -eq "HudOnly") {
         # 이미 떠 있는 HUD/앱 독을 깜빡임 없이 유지하고 메인 창은 메모리에서 숨김 -> '메인 열기' 0.02초 즉시 복원
-        $hudOn  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible)
-        $dockOn = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible)
+        $hasNative = ([System.Management.Automation.PSTypeName]'Win11OptimizerPro.NativeWidgetHost').Type -ne $null
+        $hudOn  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible) -or ($hasNative -and [Win11OptimizerPro.NativeWidgetHost]::IsHudVisible)
+        $dockOn = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible) -or ($hasNative -and [Win11OptimizerPro.NativeWidgetHost]::IsDockVisible)
         $siblingAlive = (Test-SiblingOptimizerRunning)
         if (-not $hudOn -and -not $dockOn -and (-not $siblingAlive)) {
             try { Toggle-SystemHudOverlay } catch {}
             try { Toggle-AppDockOverlay } catch {}
         }
-        $hudOn  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible)
-        $dockOn = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible)
+        $hudOn  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible) -or ($hasNative -and [Win11OptimizerPro.NativeWidgetHost]::IsHudVisible)
+        $dockOn = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible) -or ($hasNative -and [Win11OptimizerPro.NativeWidgetHost]::IsDockVisible)
         if ($hudOn -or $dockOn) {
             $e.Cancel = $true
             $SyncHash.KeepWidgetsOnClose = $true
@@ -4338,6 +4341,8 @@ $window.Add_Closing({
         $sender.Hide()
         Write-UiLog "[트레이] 메인 창을 시스템 트레이로 숨겼습니다."
     } elseif ($exitRes.Action -eq "Exit") {
+        $SyncHash.KeepWidgetsOnClose = $false
+        $SyncHash.MainWindowHiddenForWidgets = $false
         $SyncHash.ForceExit = $true
     } else {
         $e.Cancel = $true
@@ -4355,14 +4360,16 @@ $window.Add_Closed({
         }
     } catch {}
 
+    $hasNative = ([System.Management.Automation.PSTypeName]'Win11OptimizerPro.NativeWidgetHost').Type -ne $null
     $keepAlive = [bool]$SyncHash.KeepWidgetsOnClose
-    $hudAlive  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible)
-    $dockAlive = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible)
+    $hudAlive  = ($null -ne $SyncHash.HudWindow  -and $SyncHash.HudWindow.IsVisible) -or ($hasNative -and [Win11OptimizerPro.NativeWidgetHost]::IsHudVisible)
+    $dockAlive = ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible) -or ($hasNative -and [Win11OptimizerPro.NativeWidgetHost]::IsDockVisible)
     if ($keepAlive -and ($hudAlive -or $dockAlive)) {
         # HUD / 앱 독을 그대로 살려두고 메인 창만 종료 (둘 다 닫히면 Dispatcher 자동 종료)
         return
     }
 
+    try { if ($hasNative) { [Win11OptimizerPro.NativeWidgetHost]::CloseAll() } } catch {}
     try { if ($null -ne $SyncHash.HudTimer) { $SyncHash.HudTimer.Stop() } } catch {}
     try { if ($null -ne $SyncHash.HudWindow -and $SyncHash.HudWindow.IsVisible) { $SyncHash.HudWindow.Close() } } catch {}
     try {
@@ -4377,6 +4384,9 @@ $window.Add_Closed({
         Stop-SiblingOptimizerProcesses
     }
     try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch {}
+    if (-not $keepAlive) {
+        try { [Environment]::Exit(0) } catch {}
+    }
 })
 
 # 창이 렌더링되기 직전 저장된 앱 UI 테마 선적용 (깜빡임 방지)
@@ -4427,7 +4437,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v8.1 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v8.2 Pro)"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
     $MainTabControl.Add_SelectionChanged({
@@ -4869,7 +4879,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "8.1.0.0"
+$script:AppVersion = "8.2.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -5147,6 +5157,7 @@ function Open-MainWindowOrRelaunch {
                 Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$guiPs1`""
             }
         } else {
+            $SyncRef.KeepWidgetsOnClose = $false
             $SyncRef.MainWindowHiddenForWidgets = $false
             $SyncRef.Window.Show()
             if ($SyncRef.Window.WindowState -eq [System.Windows.WindowState]::Minimized) {
@@ -11002,8 +11013,10 @@ $SyncHash.HudTimer  = $null
 
 function Test-AutoHudScheduled {
     try {
-        $t = Get-ScheduledTask -TaskName "Win11_Optimizer_AutoHud" -ErrorAction SilentlyContinue
-        return ($null -ne $t)
+        # Get-ScheduledTask(CIM/WMI) 호출 지연(0.5~2초) 제거: TaskCache 레지스트리/Tasks 파일 직접 조회 (< 0.1ms)
+        if (Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\Win11_Optimizer_AutoHud") { return $true }
+        if (Test-Path -LiteralPath "$env:SystemRoot\System32\Tasks\Win11_Optimizer_AutoHud") { return $true }
+        return $false
     } catch { return $false }
 }
 
@@ -11028,8 +11041,43 @@ function Set-AutoHudStartup([bool]$Enable) {
     }
 }
 
+$SyncHash.NativeWidgetsConfigured = $false
+function Ensure-NativeWidgetsBridge {
+    if (-not ([System.Management.Automation.PSTypeName]'Win11OptimizerPro.NativeWidgetHost').Type) { return $false }
+    if (-not $SyncHash.NativeWidgetsConfigured) {
+        $SyncHash.NativeWidgetsConfigured = $true
+        $openMainCb = [Action]{
+            try { Open-MainWindowOrRelaunch -SyncRef $SyncHash -BaseDir $ScriptDir -ForceRelaunch $false } catch {}
+        }
+        $stateCb = [Action]{
+            try {
+                if ($null -ne $SyncHash.BtnToggleHud -and (-not $SyncHash.MainWindowClosed)) {
+                    $SyncHash.BtnToggleHud.Content = if ([Win11OptimizerPro.NativeWidgetHost]::IsHudVisible) { "HUD 끄기" } else { "HUD 모니터" }
+                }
+                if ($null -ne $SyncHash.BtnToggleDock -and (-not $SyncHash.MainWindowClosed)) {
+                    $SyncHash.BtnToggleDock.Content = if ([Win11OptimizerPro.NativeWidgetHost]::IsDockVisible) { "독 끄기" } else { "앱 독" }
+                }
+                if (($SyncHash.MainWindowClosed -or $SyncHash.MainWindowHiddenForWidgets) -and (-not [Win11OptimizerPro.NativeWidgetHost]::AnyWidgetVisible)) {
+                    try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch {}
+                }
+            } catch {}
+        }
+        [Win11OptimizerPro.NativeWidgetHost]::ConfigureCallbacks($openMainCb, $stateCb)
+    }
+    return $true
+}
+
 function Toggle-SystemHudOverlay {
     param([switch]$ModalMode)
+    if (-not $ModalMode -and (Ensure-NativeWidgetsBridge)) {
+        $opened = [Win11OptimizerPro.NativeWidgetHost]::ToggleHud()
+        if ($opened) {
+            Write-UiLog "[HUD 모니터] 순수 C# 네이티브 LIVE HUD 위젯을 실행했습니다."
+        } else {
+            Write-UiLog "[HUD 모니터] LIVE HUD 위젯을 닫았습니다."
+        }
+        return
+    }
     if (-not $ModalMode -and $null -ne $SyncHash.HudWindow -and $SyncHash.HudWindow.IsVisible) {
         try { if ($null -ne $SyncHash.HudTimer) { $SyncHash.HudTimer.Stop() } } catch {}
         try { $SyncHash.HudWindow.Close() } catch {}
@@ -13262,8 +13310,10 @@ function Show-DockSpotlightLauncher {
 
 function Test-AutoDockScheduled {
     try {
-        $t = Get-ScheduledTask -TaskName "Win11_Optimizer_AutoDock" -ErrorAction SilentlyContinue
-        return ($null -ne $t)
+        # Get-ScheduledTask(CIM/WMI) 호출 지연(0.5~2초) 제거: TaskCache 레지스트리/Tasks 파일 직접 조회 (< 0.1ms)
+        if (Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\Win11_Optimizer_AutoDock") { return $true }
+        if (Test-Path -LiteralPath "$env:SystemRoot\System32\Tasks\Win11_Optimizer_AutoDock") { return $true }
+        return $false
     } catch { return $false }
 }
 
@@ -14756,6 +14806,15 @@ function New-SingleMonitorAppDock {
 
 function Toggle-AppDockOverlay {
     param([switch]$ModalMode)
+    if (-not $ModalMode -and (Ensure-NativeWidgetsBridge)) {
+        $opened = [Win11OptimizerPro.NativeWidgetHost]::ToggleDock()
+        if ($opened) {
+            Write-UiLog "[앱 독] 순수 C# 네이티브 멀티 모니터 앱 독을 실행했습니다."
+        } else {
+            Write-UiLog "[앱 독] 전체 모니터 앱 실행 독을 닫았습니다."
+        }
+        return
+    }
     $hasOpen = (($null -ne $SyncHash.DockWindows -and $SyncHash.DockWindows.Count -gt 0) -or ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible))
     if (-not $ModalMode -and $hasOpen) {
         Close-AllAppDocks

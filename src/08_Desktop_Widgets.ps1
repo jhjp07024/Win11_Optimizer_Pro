@@ -11,8 +11,10 @@ $SyncHash.HudTimer  = $null
 
 function Test-AutoHudScheduled {
     try {
-        $t = Get-ScheduledTask -TaskName "Win11_Optimizer_AutoHud" -ErrorAction SilentlyContinue
-        return ($null -ne $t)
+        # Get-ScheduledTask(CIM/WMI) 호출 지연(0.5~2초) 제거: TaskCache 레지스트리/Tasks 파일 직접 조회 (< 0.1ms)
+        if (Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\Win11_Optimizer_AutoHud") { return $true }
+        if (Test-Path -LiteralPath "$env:SystemRoot\System32\Tasks\Win11_Optimizer_AutoHud") { return $true }
+        return $false
     } catch { return $false }
 }
 
@@ -37,8 +39,43 @@ function Set-AutoHudStartup([bool]$Enable) {
     }
 }
 
+$SyncHash.NativeWidgetsConfigured = $false
+function Ensure-NativeWidgetsBridge {
+    if (-not ([System.Management.Automation.PSTypeName]'Win11OptimizerPro.NativeWidgetHost').Type) { return $false }
+    if (-not $SyncHash.NativeWidgetsConfigured) {
+        $SyncHash.NativeWidgetsConfigured = $true
+        $openMainCb = [Action]{
+            try { Open-MainWindowOrRelaunch -SyncRef $SyncHash -BaseDir $ScriptDir -ForceRelaunch $false } catch {}
+        }
+        $stateCb = [Action]{
+            try {
+                if ($null -ne $SyncHash.BtnToggleHud -and (-not $SyncHash.MainWindowClosed)) {
+                    $SyncHash.BtnToggleHud.Content = if ([Win11OptimizerPro.NativeWidgetHost]::IsHudVisible) { "HUD 끄기" } else { "HUD 모니터" }
+                }
+                if ($null -ne $SyncHash.BtnToggleDock -and (-not $SyncHash.MainWindowClosed)) {
+                    $SyncHash.BtnToggleDock.Content = if ([Win11OptimizerPro.NativeWidgetHost]::IsDockVisible) { "독 끄기" } else { "앱 독" }
+                }
+                if (($SyncHash.MainWindowClosed -or $SyncHash.MainWindowHiddenForWidgets) -and (-not [Win11OptimizerPro.NativeWidgetHost]::AnyWidgetVisible)) {
+                    try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch {}
+                }
+            } catch {}
+        }
+        [Win11OptimizerPro.NativeWidgetHost]::ConfigureCallbacks($openMainCb, $stateCb)
+    }
+    return $true
+}
+
 function Toggle-SystemHudOverlay {
     param([switch]$ModalMode)
+    if (-not $ModalMode -and (Ensure-NativeWidgetsBridge)) {
+        $opened = [Win11OptimizerPro.NativeWidgetHost]::ToggleHud()
+        if ($opened) {
+            Write-UiLog "[HUD 모니터] 순수 C# 네이티브 LIVE HUD 위젯을 실행했습니다."
+        } else {
+            Write-UiLog "[HUD 모니터] LIVE HUD 위젯을 닫았습니다."
+        }
+        return
+    }
     if (-not $ModalMode -and $null -ne $SyncHash.HudWindow -and $SyncHash.HudWindow.IsVisible) {
         try { if ($null -ne $SyncHash.HudTimer) { $SyncHash.HudTimer.Stop() } } catch {}
         try { $SyncHash.HudWindow.Close() } catch {}
@@ -2271,8 +2308,10 @@ function Show-DockSpotlightLauncher {
 
 function Test-AutoDockScheduled {
     try {
-        $t = Get-ScheduledTask -TaskName "Win11_Optimizer_AutoDock" -ErrorAction SilentlyContinue
-        return ($null -ne $t)
+        # Get-ScheduledTask(CIM/WMI) 호출 지연(0.5~2초) 제거: TaskCache 레지스트리/Tasks 파일 직접 조회 (< 0.1ms)
+        if (Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\Win11_Optimizer_AutoDock") { return $true }
+        if (Test-Path -LiteralPath "$env:SystemRoot\System32\Tasks\Win11_Optimizer_AutoDock") { return $true }
+        return $false
     } catch { return $false }
 }
 
@@ -3765,6 +3804,15 @@ function New-SingleMonitorAppDock {
 
 function Toggle-AppDockOverlay {
     param([switch]$ModalMode)
+    if (-not $ModalMode -and (Ensure-NativeWidgetsBridge)) {
+        $opened = [Win11OptimizerPro.NativeWidgetHost]::ToggleDock()
+        if ($opened) {
+            Write-UiLog "[앱 독] 순수 C# 네이티브 멀티 모니터 앱 독을 실행했습니다."
+        } else {
+            Write-UiLog "[앱 독] 전체 모니터 앱 실행 독을 닫았습니다."
+        }
+        return
+    }
     $hasOpen = (($null -ne $SyncHash.DockWindows -and $SyncHash.DockWindows.Count -gt 0) -or ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible))
     if (-not $ModalMode -and $hasOpen) {
         Close-AllAppDocks

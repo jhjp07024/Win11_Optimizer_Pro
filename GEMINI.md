@@ -47,7 +47,7 @@
   ```
 - **단일 실행 파일 빌드 (`Win11_Optimizer_Pro.exe`):**
   ```powershell
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version "8.1.0.0"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version "8.2.0.0"
   ```
 - 내부 `ps2exe` 필수 옵션(`-noConsole -STA -requireAdmin -x64 -iconFile ".\optimizer.ico"`)을 임의로 제거하지 않는다.
 - 버전 번호 변경 시 `SPEC.md`, `GEMINI.md`, `src/00_Init_And_Win32.ps1`, `src/01_MainWindow.xaml`, `src/02_Core_Engine.ps1`, `build.ps1`의 기본 버전을 일관되게 맞춘다.
