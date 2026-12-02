@@ -70,15 +70,17 @@ function Toggle-SystemHudOverlay {
                     <TextBlock x:Name="TxtHudTitle" Text="실시간 HUD" Foreground="#F8FAFC" FontSize="11.5" FontWeight="Bold" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="BtnHudOpDown" Content="−" Width="19" Height="20" Margin="0,0,2,0"
+                    <Button x:Name="BtnHudOpDown" Content="−" Width="18" Height="20" Margin="0,0,2,0"
                             Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" FontSize="11" FontWeight="Bold" ToolTip="더 투명하게"/>
-                    <Button x:Name="BtnHudOpUp" Content="+" Width="19" Height="20" Margin="0,0,3,0"
+                    <Button x:Name="BtnHudOpUp" Content="+" Width="18" Height="20" Margin="0,0,3,0"
                             Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" FontSize="11" FontWeight="Bold" ToolTip="더 선명하게"/>
-                    <Button x:Name="BtnHudGhost" Content="투과" Width="32" Height="20" Margin="0,0,3,0"
+                    <Button x:Name="BtnHudCollapse" Content="▲" Width="20" Height="20" Margin="0,0,3,0"
+                            Background="#1E293B" Foreground="#38BDF8" BorderBrush="#334155" BorderThickness="1" FontSize="9.5" FontWeight="Bold" ToolTip="시스템 지표 접기/펴기 (날짜·날씨 미니 모드)"/>
+                    <Button x:Name="BtnHudGhost" Content="투과" Width="30" Height="20" Margin="0,0,2,0"
                             Background="#334155" Foreground="#E2E8F0" BorderThickness="0" FontSize="9.5" FontWeight="Bold" ToolTip="클릭 통과 오버레이 모드 (게임/작업 중 뒤쪽 창 클릭 · Ctrl+Alt+H로 해제)"/>
-                    <Button x:Name="BtnHudPin" Content="고정" Width="34" Height="20" Margin="0,0,3,0"
+                    <Button x:Name="BtnHudPin" Content="고정" Width="32" Height="20" Margin="0,0,2,0"
                             Background="#475569" Foreground="White" BorderThickness="0" FontSize="9.5" FontWeight="Bold" ToolTip="현재 위치에 HUD 고정(드래그 잠금 + 항상 위) 켜기/끄기"/>
-                    <Button x:Name="BtnHudClose" Content="✕" Width="20" Height="20"
+                    <Button x:Name="BtnHudClose" Content="✕" Width="19" Height="20"
                             Background="#991B1B" Foreground="White" BorderThickness="0" FontSize="10" FontWeight="Bold" ToolTip="HUD 닫기"/>
                 </StackPanel>
             </Grid>
@@ -93,7 +95,7 @@ function Toggle-SystemHudOverlay {
             </Border>
 
             <!-- 현재 지역 날씨 및 온도 -->
-            <Border Background="#801E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,8">
+            <Border x:Name="BdrHudWeather" Background="#801E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,8">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -118,6 +120,8 @@ function Toggle-SystemHudOverlay {
                 </Grid>
             </Border>
 
+            <!-- 접기/펴기 가능한 시스템 지표 & 하단 바 영역 -->
+            <StackPanel x:Name="PnlHudDetails">
             <!-- CPU -->
             <Grid Margin="0,0,0,2">
                 <TextBlock Text="CPU 사용률" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold"/>
@@ -196,6 +200,7 @@ function Toggle-SystemHudOverlay {
                         Background="#1E3A8A" Foreground="#BFDBFE" BorderBrush="#2563EB" BorderThickness="1" FontSize="10" FontWeight="Bold"
                         ToolTip="Win11_Optimizer_Pro 전체 설정 창을 엽니다."/>
             </Grid>
+            </StackPanel>
         </StackPanel>
     </Border>
 </Window>
@@ -238,6 +243,11 @@ function Toggle-SystemHudOverlay {
     $ctx = @{
         Win               = $hudWin
         TxtTitle          = $hudWin.FindName("TxtHudTitle")
+        BtnCollapse       = $hudWin.FindName("BtnHudCollapse")
+        BdrWeather        = $hudWin.FindName("BdrHudWeather")
+        PnlDetails        = $hudWin.FindName("PnlHudDetails")
+        IsCollapsed       = $false
+        HudCfgPath        = (Join-Path $ScriptDir "hud_settings.json")
         BtnGhost          = $hudWin.FindName("BtnHudGhost")
         BdrClock          = $hudWin.FindName("BdrHudClock")
         CalWin            = $null
@@ -298,6 +308,52 @@ function Toggle-SystemHudOverlay {
     $ctx.BtnWeatherRefresh.Tag = $ctx
     $ctx.BtnGhost.Tag      = $ctx
     $ctx.BdrClock.Tag      = $ctx
+    $ctx.BtnCollapse.Tag   = $ctx
+
+    # HUD 날짜/날씨 외 나머지 영역 접기/펴기 (hud_settings.json 영구 저장)
+    $applyHudCollapse = {
+        param($c, [bool]$collapsed, [bool]$save = $true)
+        if ($null -eq $c) { return }
+        $c.IsCollapsed = $collapsed
+        if ($null -ne $c.PnlDetails) {
+            $c.PnlDetails.Visibility = if ($collapsed) { [System.Windows.Visibility]::Collapsed } else { [System.Windows.Visibility]::Visible }
+        }
+        if ($null -ne $c.BdrWeather) {
+            $c.BdrWeather.Margin = if ($collapsed) { New-Object System.Windows.Thickness(0, 0, 0, 0) } else { New-Object System.Windows.Thickness(0, 0, 0, 8) }
+        }
+        if ($null -ne $c.BtnCollapse) {
+            $c.BtnCollapse.Content = if ($collapsed) { "▼" } else { "▲" }
+            $c.BtnCollapse.ToolTip = if ($collapsed) { "시스템 지표 펼치기 (CPU/GPU/RAM/네트워크)" } else { "시스템 지표 접기 (날짜·날씨 미니 모드)" }
+        }
+        if ($save -and (-not [string]::IsNullOrWhiteSpace([string]$c.HudCfgPath))) {
+            try {
+                $j = ([PSCustomObject]@{ Collapsed = $collapsed } | ConvertTo-Json -Compress)
+                [System.IO.File]::WriteAllText($c.HudCfgPath, $j, (New-Object System.Text.UTF8Encoding($false)))
+            } catch {}
+        }
+        if (-not $collapsed -and $null -ne $c.UpdateFn) {
+            try { & $c.UpdateFn $c $true } catch {}
+        }
+    }
+    $ctx.ApplyCollapseFn = $applyHudCollapse
+    $ctx.BtnCollapse.Add_Click({
+        param($s, $e)
+        $c = $s.Tag
+        if ($null -ne $c -and $null -ne $c.ApplyCollapseFn) {
+            & $c.ApplyCollapseFn $c (-not $c.IsCollapsed) $true
+        }
+    })
+    try {
+        if (Test-Path -LiteralPath $ctx.HudCfgPath) {
+            $hcRaw = [System.IO.File]::ReadAllText($ctx.HudCfgPath, [System.Text.Encoding]::UTF8)
+            if (-not [string]::IsNullOrWhiteSpace($hcRaw)) {
+                $hcObj = $hcRaw | ConvertFrom-Json
+                if ($null -ne $hcObj -and $hcObj.Collapsed) {
+                    & $applyHudCollapse $ctx $true $false
+                }
+            }
+        }
+    } catch {}
 
     # HUD 시계 클릭 시 다크 글래스 미니 달력 팝업 토글 (PreviewMouseLeftButtonDown + Handled로 DragMove 충돌 방지)
     $ctx.BdrClock.Add_MouseEnter({ param($s, $e); $s.BorderBrush = (Get-FrozenBrush "#38BDF8") })
@@ -997,6 +1053,8 @@ function Toggle-SystemHudOverlay {
                 }
             }
 
+            if ($c.IsCollapsed) { return }
+
             # 비동기 GPU 사용률/온도 UI 반영 & 3초 주기 갱신
             if ($null -ne $c.GpuState) {
                 if ($c.GpuState.Dirty) {
@@ -1224,6 +1282,9 @@ $SyncHash.BtnToggleHud.Add_Click({
 # macOS 스타일 화면 하단 중앙 플로팅 앱 독 (Dock)
 # ==============================================================================
 $SyncHash.DockWindow = $null
+$SyncHash.DockWindows = New-Object System.Collections.ArrayList
+$SyncHash.ClosingAllDocks = $false
+$SyncHash.SyncingDocks = $false
 $SyncHash.DockConfigPath = Join-Path $ScriptDir "dock_items.json"
 
 function Get-DockDefaultItems {
@@ -1269,6 +1330,7 @@ function Save-DockItems($items) {
         $arr = @($items | ForEach-Object { [PSCustomObject]@{ Name = [string]$_.Name; Path = [string]$_.Path } })
         $json = if ($arr.Count -eq 0) { "[]" } elseif ($arr.Count -eq 1) { "[" + ($arr[0] | ConvertTo-Json -Compress) + "]" } else { ($arr | ConvertTo-Json -Depth 3) }
         [System.IO.File]::WriteAllText($SyncHash.DockConfigPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+        Sync-AllAppDocks -SyncItems
     } catch {}
 }
 
@@ -1298,7 +1360,65 @@ function Save-DockSettings([bool]$AutoHide, [double]$DelaySec = 1.5, [bool]$Hide
         $sp = Join-Path $ScriptDir "dock_settings.json"
         $json = ([PSCustomObject]@{ AutoHide = $AutoHide; AutoHideDelaySec = $DelaySec; HideTaskbarCompletely = $HideTaskbarCompletely } | ConvertTo-Json -Compress)
         [System.IO.File]::WriteAllText($sp, $json, (New-Object System.Text.UTF8Encoding($false)))
+        Sync-AllAppDocks -SyncSettings
     } catch {}
+}
+
+function Close-AllAppDocks {
+    if ($SyncHash.ClosingAllDocks) { return }
+    $SyncHash.ClosingAllDocks = $true
+    try {
+        $list = New-Object System.Collections.ArrayList
+        if ($null -ne $SyncHash.DockWindows) {
+            foreach ($dw in @($SyncHash.DockWindows)) {
+                if ($null -ne $dw) { [void]$list.Add($dw) }
+            }
+        }
+        if ($null -ne $SyncHash.DockWindow -and (-not $list.Contains($SyncHash.DockWindow))) {
+            [void]$list.Add($SyncHash.DockWindow)
+        }
+        foreach ($dw in $list) {
+            try { $dw.Close() } catch {}
+        }
+        if ($null -ne $SyncHash.DockWindows) { $SyncHash.DockWindows.Clear() }
+        $SyncHash.DockWindow = $null
+    } finally {
+        $SyncHash.ClosingAllDocks = $false
+    }
+}
+
+function Sync-AllAppDocks {
+    param([switch]$SyncItems, [switch]$SyncSettings)
+    if ($SyncHash.SyncingDocks -or $null -eq $SyncHash.DockWindows -or $SyncHash.DockWindows.Count -le 1) { return }
+    $SyncHash.SyncingDocks = $true
+    try {
+        $latestItems = if ($SyncItems) { @(Load-DockItems) } else { $null }
+        $latestCfg   = if ($SyncSettings) { Load-DockSettings } else { $null }
+        foreach ($dw in @($SyncHash.DockWindows)) {
+            if ($null -eq $dw -or (-not $dw.IsVisible)) { continue }
+            $ctx = $dw.Tag
+            if ($null -eq $ctx) { continue }
+            if ($SyncItems -and $null -ne $latestItems) {
+                $newList = New-Object System.Collections.ArrayList
+                foreach ($it in $latestItems) { [void]$newList.Add($it) }
+                $ctx.Items = $newList
+                if ($null -ne $ctx.RenderFn) { & $ctx.RenderFn $ctx }
+            }
+            if ($SyncSettings -and $null -ne $latestCfg) {
+                $ctx.AutoHide = [bool]$latestCfg.AutoHide
+                $ctx.AutoHideDelaySec = [double]$latestCfg.AutoHideDelaySec
+                $ctx.HideTaskbarCompletely = [bool]$latestCfg.HideTaskbarCompletely
+                $ctx.LastActiveUtc = [DateTime]::UtcNow
+                if (-not $ctx.AutoHide -and $ctx.IsHidden -and $null -ne $ctx.ShowDockFn) {
+                    & $ctx.ShowDockFn $ctx
+                }
+                if ($null -ne $ctx.RecenterFn) { & $ctx.RecenterFn $dw }
+            }
+        }
+    } catch {}
+    finally {
+        $SyncHash.SyncingDocks = $false
+    }
 }
 
 function Get-DockProcessName([string]$FilePath) {
@@ -1582,25 +1702,47 @@ function Show-DockWindowSwitcher {
         try {
             $dc = $s.Tag.DockCtx
             $ab = $s.Tag.Anchor
-            $wa = [System.Windows.SystemParameters]::WorkArea
-            $centerX = $wa.Left + ($wa.Width / 2)
-            $topAnchor = $dc.Win.Top
-            if ($null -ne $ab -and $null -ne $dc.Win) {
-                $ptScr = $ab.PointToScreen((New-Object System.Windows.Point(($ab.ActualWidth / 2), 0)))
-                $src = [System.Windows.PresentationSource]::FromVisual($dc.Win)
-                if ($null -ne $src -and $null -ne $src.CompositionTarget) {
-                    $ptDip = $src.CompositionTarget.TransformFromDevice.Transform($ptScr)
-                    $centerX = $ptDip.X
-                    $topAnchor = $ptDip.Y
-                }
-            }
-            $left = $centerX - ($s.ActualWidth / 2)
-            $left = [Math]::Max($wa.Left + 6, [Math]::Min($wa.Right - $s.ActualWidth - 6, $left))
-            $top  = [Math]::Max($wa.Top + 6, $topAnchor - $s.ActualHeight - 10)
-            $s.Left = $left
-            $s.Top  = $top
-
             $destHwnd = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle.ToInt64()
+            $swRect = [SystemToolsHelper]::GetWindowPhysicalRect($destHwnd)
+
+            # 멀티 모니터 지원: 해당 독이 위치한 모니터의 물리 영역 기준으로 정확히 배치
+            $scr = if ($null -ne $dc -and $null -ne $dc.TargetScreen) { $dc.TargetScreen } else { [System.Windows.Forms.Screen]::PrimaryScreen }
+            $sArea = if ($null -ne $dc -and $dc.HideTaskbarCompletely) { $scr.Bounds } else { $scr.WorkingArea }
+
+            if ($null -ne $swRect -and $swRect.Length -eq 4) {
+                $swPhysW = $swRect[2] - $swRect[0]
+                $swPhysH = $swRect[3] - $swRect[1]
+                $centerPxX = $sArea.Left + [int]($sArea.Width / 2)
+                $topAnchorPxY = $sArea.Bottom - 80
+                if ($null -ne $ab) {
+                    $ptScr = $ab.PointToScreen((New-Object System.Windows.Point(($ab.ActualWidth / 2), 0)))
+                    $centerPxX = [int][Math]::Round($ptScr.X)
+                    $topAnchorPxY = [int][Math]::Round($ptScr.Y)
+                }
+                $pxLeft = [int][Math]::Round($centerPxX - ($swPhysW / 2.0))
+                $pxLeft = [Math]::Max($sArea.Left + 8, [Math]::Min($sArea.Right - $swPhysW - 8, $pxLeft))
+                $pxTop  = [Math]::Max($sArea.Top + 8, $topAnchorPxY - $swPhysH - 12)
+                [void][SystemToolsHelper]::MoveWindowPhysical($destHwnd, $pxLeft, $pxTop)
+            } else {
+                $wa = [System.Windows.SystemParameters]::WorkArea
+                $centerX = $wa.Left + ($wa.Width / 2)
+                $topAnchor = $dc.Win.Top
+                if ($null -ne $ab -and $null -ne $dc.Win) {
+                    $ptScr = $ab.PointToScreen((New-Object System.Windows.Point(($ab.ActualWidth / 2), 0)))
+                    $src = [System.Windows.PresentationSource]::FromVisual($dc.Win)
+                    if ($null -ne $src -and $null -ne $src.CompositionTarget) {
+                        $ptDip = $src.CompositionTarget.TransformFromDevice.Transform($ptScr)
+                        $centerX = $ptDip.X
+                        $topAnchor = $ptDip.Y
+                    }
+                }
+                $left = $centerX - ($s.ActualWidth / 2)
+                $left = [Math]::Max($wa.Left + 6, [Math]::Min($wa.Right - $s.ActualWidth - 6, $left))
+                $top  = [Math]::Max($wa.Top + 6, $topAnchor - $s.ActualHeight - 10)
+                $s.Left = $left
+                $s.Top  = $top
+            }
+
             [SystemToolsHelper]::SetWindowRoundedCorners($destHwnd)
 
             $swSrc = [System.Windows.PresentationSource]::FromVisual($s)
@@ -1944,6 +2086,21 @@ function Show-DockSpotlightLauncher {
         $wa = [System.Windows.SystemParameters]::WorkArea
         $spWin.Left = $wa.Left + [Math]::Max(8, [Math]::Floor(($wa.Width - $spWin.Width) / 2))
         $spWin.Top  = $wa.Top + [Math]::Max(24, [Math]::Floor($wa.Height * 0.16))
+        $spWin.Add_ContentRendered({
+            param($s, $e)
+            try {
+                $curScr = [System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position)
+                $sArea = $curScr.WorkingArea
+                $sh = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle.ToInt64()
+                $sr = [SystemToolsHelper]::GetWindowPhysicalRect($sh)
+                if ($null -ne $sr -and $sr.Length -eq 4) {
+                    $sw = $sr[2] - $sr[0]
+                    $tx = $sArea.Left + [Math]::Max(8, [int][Math]::Floor(($sArea.Width - $sw) / 2.0))
+                    $ty = $sArea.Top + [Math]::Max(24, [int][Math]::Floor($sArea.Height * 0.16))
+                    [void][SystemToolsHelper]::MoveWindowPhysical($sh, $tx, $ty)
+                }
+            } catch {}
+        })
     } catch {}
 
     # 설치된 앱 목록 캐시 (최초 1회 스캔 후 즉시 재사용)
@@ -2140,21 +2297,20 @@ function Set-AutoDockStartup([bool]$Enable) {
     }
 }
 
-function Toggle-AppDockOverlay {
-    param([switch]$ModalMode)
-    if (-not $ModalMode -and $null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible) {
-        try { $SyncHash.DockWindow.Close() } catch {}
-        $SyncHash.DockWindow = $null
-        if ($null -ne $SyncHash.BtnToggleDock) { $SyncHash.BtnToggleDock.Content = "앱 독" }
-        Write-UiLog "[앱 독] 하단 중앙 앱 실행 독을 닫았습니다."
-        return
-    }
+function New-SingleMonitorAppDock {
+    param(
+        [System.Windows.Forms.Screen]$TargetScreen,
+        [bool]$IsPrimaryInstance = $true,
+        [switch]$ModalMode
+    )
+    if ($null -eq $TargetScreen) { $TargetScreen = [System.Windows.Forms.Screen]::PrimaryScreen }
 
     [xml]$dockXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="App Dock"
         SizeToContent="WidthAndHeight"
+        WindowStartupLocation="Manual" Left="-32000" Top="-32000"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" AllowDrop="True"
         FontFamily="Malgun Gothic">
@@ -2351,6 +2507,9 @@ function Toggle-AppDockOverlay {
         SyncHash   = $SyncHash
         ScriptDir  = $ScriptDir
         ModalMode  = [bool]$ModalMode
+        TargetScreen          = $TargetScreen
+        ScreenDeviceName      = [string]$TargetScreen.DeviceName
+        IsPrimaryInstance     = [bool]$IsPrimaryInstance
         AutoHide              = [bool]$dockCfg.AutoHide
         AutoHideDelaySec      = [double]$dockCfg.AutoHideDelaySec
         HideTaskbarCompletely = [bool]$dockCfg.HideTaskbarCompletely
@@ -2751,7 +2910,7 @@ function Toggle-AppDockOverlay {
         $miClose.Tag = $c
         $miClose.Add_Click({
             param($s, $e)
-            if ($null -ne $s.Tag -and $null -ne $s.Tag.Win) { $s.Tag.Win.Close() }
+            Close-AllAppDocks
         })
         [void]$cm.Items.Add($miClose)
 
@@ -2774,6 +2933,28 @@ function Toggle-AppDockOverlay {
     $recenterDock = {
         param($w)
         try {
+            $c = $w.Tag
+            $scr = $null
+            if ($null -ne $c -and (-not [string]::IsNullOrWhiteSpace($c.ScreenDeviceName))) {
+                $scr = @([System.Windows.Forms.Screen]::AllScreens | Where-Object { $_.DeviceName -eq $c.ScreenDeviceName } | Select-Object -First 1)[0]
+            }
+            if ($null -eq $scr -and $null -ne $c -and $null -ne $c.TargetScreen) { $scr = $c.TargetScreen }
+            if ($null -eq $scr) { $scr = [System.Windows.Forms.Screen]::PrimaryScreen }
+            if ($null -ne $c) { $c.TargetScreen = $scr }
+
+            $sArea = if ($null -ne $c -and $c.HideTaskbarCompletely) { $scr.Bounds } else { $scr.WorkingArea }
+            $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($w)).Handle.ToInt64()
+            if ($hwnd -ne 0) {
+                $wr = [SystemToolsHelper]::GetWindowPhysicalRect($hwnd)
+                if ($null -ne $wr -and $wr.Length -eq 4 -and ($wr[2] - $wr[0]) -gt 10 -and ($wr[3] - $wr[1]) -gt 10) {
+                    $physW = $wr[2] - $wr[0]
+                    $physH = $wr[3] - $wr[1]
+                    $tx = $sArea.Left + [Math]::Max(0, [int][Math]::Floor(($sArea.Width - $physW) / 2.0))
+                    $ty = [Math]::Max($sArea.Top, $sArea.Bottom - $physH)
+                    [void][SystemToolsHelper]::MoveWindowPhysical($hwnd, $tx, $ty)
+                    return
+                }
+            }
             $wa = [System.Windows.SystemParameters]::WorkArea
             $w.Left = $wa.Left + [Math]::Max(0, [Math]::Floor(($wa.Width - $w.ActualWidth) / 2))
             $w.Top  = [Math]::Max($wa.Top, $wa.Bottom - $w.ActualHeight)
@@ -3380,41 +3561,39 @@ function Toggle-AppDockOverlay {
             }
 
             if ($c.AutoHide) {
-                # 실제 물리 커서 좌표를 WPF DIP로 변환 (WPF IsMouseOver 누락/고착 방지 + 넓은 하단 복귀 영역 지원)
+                # 멀티 모니터 혼합 DPI 환경에서도 100% 정확한 물리 픽셀 좌표 기준 마우스 감지
                 $curPt = [System.Windows.Forms.Cursor]::Position
-                $dipX = [double]$curPt.X
-                $dipY = [double]$curPt.Y
-                try {
-                    $pSrc = [System.Windows.PresentationSource]::FromVisual($c.Win)
-                    if ($null -ne $pSrc -and $null -ne $pSrc.CompositionTarget) {
-                        $dipPt = $pSrc.CompositionTarget.TransformFromDevice.Transform((New-Object System.Windows.Point($curPt.X, $curPt.Y)))
-                        $dipX = $dipPt.X
-                        $dipY = $dipPt.Y
-                    }
-                } catch {}
+                $pxX = [int]$curPt.X
+                $pxY = [int]$curPt.Y
 
-                $wa = [System.Windows.SystemParameters]::WorkArea
-                $dLeft = $c.Win.Left
-                $dTop  = $c.Win.Top
-                $dW    = [Math]::Max(300.0, $c.Win.ActualWidth)
-                $dH    = [Math]::Max(80.0, $c.Win.ActualHeight)
+                $scr = if ($null -ne $c.TargetScreen) { $c.TargetScreen } else { [System.Windows.Forms.Screen]::PrimaryScreen }
+                $sArea = if ($c.HideTaskbarCompletely) { $scr.Bounds } else { $scr.WorkingArea }
+                $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($c.Win)).Handle.ToInt64()
+                $wr = if ($hwnd -ne 0) { [SystemToolsHelper]::GetWindowPhysicalRect($hwnd) } else { $null }
+
+                $dLeftPx = if ($null -ne $wr -and $wr.Length -eq 4) { $wr[0] } else { $sArea.Left }
+                $dTopPx  = if ($null -ne $wr -and $wr.Length -eq 4) { $wr[1] } else { $sArea.Bottom - 90 }
+                $dRightPx = if ($null -ne $wr -and $wr.Length -eq 4) { $wr[2] } else { $sArea.Right }
+                $dWPx    = [Math]::Max(300, ($dRightPx - $dLeftPx))
 
                 if (-not $c.IsHidden) {
-                    $inDock = ($dipX -ge ($dLeft - 14.0) -and $dipX -le ($dLeft + $dW + 14.0) -and
-                               $dipY -ge ($dTop - 16.0)  -and $dipY -le ($wa.Bottom + 48.0))
+                    $inDock = ($pxX -ge ($dLeftPx - 16) -and $pxX -le ($dRightPx + 16) -and
+                               $pxY -ge ($dTopPx - 18)  -and $pxY -le ($scr.Bounds.Bottom + 48))
                     if ($inDock -or $c.MenuOpen -or $c.SwitcherOpen -or $c.DialogOpen -or $c.IsDragging) {
                         $c.LastActiveUtc = [DateTime]::UtcNow
                     } elseif (([DateTime]::UtcNow - $c.LastActiveUtc).TotalSeconds -ge $c.AutoHideDelaySec) {
                         if ($null -ne $c.HideDockFn) { & $c.HideDockFn $c }
                     }
                 } else {
-                    # 숨김 상태: 하단 중앙 넓은 영역(독 폭 + 좌우 70px 여백, 최소 620px 폭 / 하단 28px ~ 화면 끝) 마우스오버 시 즉시 복귀
-                    $zoneW = [Math]::Max(620.0, $dW + 140.0)
-                    $zoneCenter = $wa.Left + ($wa.Width / 2.0)
-                    $inRevealZone = ($dipX -ge ($zoneCenter - ($zoneW / 2.0)) -and
-                                     $dipX -le ($zoneCenter + ($zoneW / 2.0)) -and
-                                     $dipY -ge ($wa.Bottom - 28.0) -and
-                                     $dipY -le ($wa.Bottom + 80.0))
+                    # 숨김 상태: 해당 모니터 하단 중앙 넓은 영역(독 폭 + 좌우 70px, 최소 620px 폭 / 하단 28px ~ 화면 끝) 마우스오버 시 즉시 복귀
+                    $zoneW = [Math]::Max(620, $dWPx + 140)
+                    $zoneCenter = $sArea.Left + ($sArea.Width / 2.0)
+                    $zMinX = [Math]::Max($scr.Bounds.Left, [int][Math]::Floor($zoneCenter - ($zoneW / 2.0)))
+                    $zMaxX = [Math]::Min($scr.Bounds.Right, [int][Math]::Ceiling($zoneCenter + ($zoneW / 2.0)))
+                    $inRevealZone = ($pxX -ge $zMinX -and
+                                     $pxX -le $zMaxX -and
+                                     $pxY -ge ($sArea.Bottom - 28) -and
+                                     $pxY -le ($scr.Bounds.Bottom + 20))
                     if ($inRevealZone) {
                         if ($null -ne $c.ShowDockFn) { & $c.ShowDockFn $c }
                     }
@@ -3488,32 +3667,46 @@ function Toggle-AppDockOverlay {
             try { if ($null -ne $c.PreviewHoverTimer) { $c.PreviewHoverTimer.Stop() } } catch {}
             try { if ($null -ne $c.PreviewCloseTimer) { $c.PreviewCloseTimer.Stop() } } catch {}
             try { if ($null -ne $c.SwitcherWin) { $c.SwitcherWin.Close() } } catch {}
-            try {
-                $dh = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle
-                if ($dh -ne [IntPtr]::Zero) { [void][SystemToolsHelper]::UnregisterHotKey($dh, 9001) }
-            } catch {}
-            # 안전장치: 앱 독 종료 시 숨겼던 Windows 작업 표시줄 자동 복원
-            try {
-                if ($c.HideTaskbarCompletely -or (-not [SystemToolsHelper]::IsTaskbarVisible())) {
-                    [void][SystemToolsHelper]::SetTaskbarCompletelyHidden($false)
-                }
-            } catch {}
+            if ($c.IsPrimaryInstance) {
+                try {
+                    $dh = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle
+                    if ($dh -ne [IntPtr]::Zero) { [void][SystemToolsHelper]::UnregisterHotKey($dh, 9001) }
+                } catch {}
+            }
         }
         if ($null -ne $c -and $null -ne $c.SyncHash) {
-            $c.SyncHash.DockWindow = $null
-            if ($null -ne $c.SyncHash.BtnToggleDock -and (-not $c.SyncHash.MainWindowClosed)) { $c.SyncHash.BtnToggleDock.Content = "앱 독" }
-            if ($c.SyncHash.MainWindowClosed -or $c.SyncHash.MainWindowHiddenForWidgets) {
-                $hudAlive = ($null -ne $c.SyncHash.HudWindow -and $c.SyncHash.HudWindow.IsVisible)
-                if (-not $hudAlive) {
-                    try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch {}
+            if ($null -ne $c.SyncHash.DockWindows) {
+                try { [void]$c.SyncHash.DockWindows.Remove($s) } catch {}
+            }
+            if ($c.SyncHash.DockWindow -eq $s) {
+                $c.SyncHash.DockWindow = if ($null -ne $c.SyncHash.DockWindows -and $c.SyncHash.DockWindows.Count -gt 0) { $c.SyncHash.DockWindows[0] } else { $null }
+            }
+            $anyDockAlive = ($null -ne $c.SyncHash.DockWindows -and $c.SyncHash.DockWindows.Count -gt 0)
+            if (-not $anyDockAlive) {
+                # 안전장치: 모든 앱 독 종료 시 숨겼던 Windows 작업 표시줄 자동 복원
+                try {
+                    if ($c.HideTaskbarCompletely -or (-not [SystemToolsHelper]::IsTaskbarVisible())) {
+                        [void][SystemToolsHelper]::SetTaskbarCompletelyHidden($false)
+                    }
+                } catch {}
+                if ($null -ne $c.SyncHash.BtnToggleDock -and (-not $c.SyncHash.MainWindowClosed)) { $c.SyncHash.BtnToggleDock.Content = "앱 독" }
+                if ($c.ModalMode -or $c.SyncHash.MainWindowClosed -or $c.SyncHash.MainWindowHiddenForWidgets) {
+                    $hudAlive = ($null -ne $c.SyncHash.HudWindow -and $c.SyncHash.HudWindow.IsVisible)
+                    if (-not $hudAlive) {
+                        try { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown() } catch {}
+                    }
                 }
             }
         }
     })
 
-    $SyncHash.DockWindow = $dWin
-    if ($dCtx.HideTaskbarCompletely) {
-        try { [void][SystemToolsHelper]::SetTaskbarCompletelyHidden($true) } catch {}
+    if ($null -eq $SyncHash.DockWindows) { $SyncHash.DockWindows = New-Object System.Collections.ArrayList }
+    [void]$SyncHash.DockWindows.Add($dWin)
+    if ($IsPrimaryInstance) {
+        $SyncHash.DockWindow = $dWin
+        if ($dCtx.HideTaskbarCompletely) {
+            try { [void][SystemToolsHelper]::SetTaskbarCompletelyHidden($true) } catch {}
+        }
     }
     & $renderDock $dCtx
     $dWin.Opacity = 0.0
@@ -3539,37 +3732,62 @@ function Toggle-AppDockOverlay {
             if ($null -ne $c) {
                 $c.LastActiveUtc = [DateTime]::UtcNow
                 if ($null -ne $c.IdleTimer) { $c.IdleTimer.Start() }
-                # 전역 단축키 Alt + Space 등록 (Spotlight 빠른 검색 호출)
-                try {
-                    $dh = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle
-                    if ($dh -ne [IntPtr]::Zero) {
-                        [void][SystemToolsHelper]::RegisterHotKey($dh, 9001, 0x0001, 0x20)
-                        $hSrc = [System.Windows.Interop.HwndSource]::FromHwnd($dh)
-                        if ($null -ne $hSrc) {
-                            $hSrc.AddHook([System.Windows.Interop.HwndSourceHook]{
-                                param($hwnd, $msg, $wParam, $lParam, [ref]$handled)
-                                if ($msg -eq 0x0312 -and $wParam.ToInt32() -eq 9001) {
-                                    Show-DockSpotlightLauncher -DockCtx $SyncHash.DockWindow.Tag
-                                    $handled = $true
-                                }
-                                return [IntPtr]::Zero
-                            })
+                # 전역 단축키 Alt + Space 등록 (Spotlight 빠른 검색 호출, 주 모니터 독에서만 1회 등록)
+                if ($c.IsPrimaryInstance) {
+                    try {
+                        $dh = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle
+                        if ($dh -ne [IntPtr]::Zero) {
+                            [void][SystemToolsHelper]::RegisterHotKey($dh, 9001, 0x0001, 0x20)
+                            $hSrc = [System.Windows.Interop.HwndSource]::FromHwnd($dh)
+                            if ($null -ne $hSrc) {
+                                $hSrc.AddHook([System.Windows.Interop.HwndSourceHook]{
+                                    param($hwnd, $msg, $wParam, $lParam, [ref]$handled)
+                                    if ($msg -eq 0x0312 -and $wParam.ToInt32() -eq 9001) {
+                                        Show-DockSpotlightLauncher -DockCtx $SyncHash.DockWindow.Tag
+                                        $handled = $true
+                                    }
+                                    return [IntPtr]::Zero
+                                })
+                            }
                         }
-                    }
-                } catch {}
+                    } catch {}
+                }
             }
         } catch {
             $s.Opacity = 1.0
         }
     })
 
+    $dWin.Show()
+    & $recenterDock $dWin
+    return $dWin
+}
+
+function Toggle-AppDockOverlay {
+    param([switch]$ModalMode)
+    $hasOpen = (($null -ne $SyncHash.DockWindows -and $SyncHash.DockWindows.Count -gt 0) -or ($null -ne $SyncHash.DockWindow -and $SyncHash.DockWindow.IsVisible))
+    if (-not $ModalMode -and $hasOpen) {
+        Close-AllAppDocks
+        if ($null -ne $SyncHash.BtnToggleDock) { $SyncHash.BtnToggleDock.Content = "앱 독" }
+        Write-UiLog "[앱 독] 전체 모니터 하단 앱 실행 독을 닫았습니다."
+        return
+    }
+
+    $allScreens = @([System.Windows.Forms.Screen]::AllScreens)
+    if ($allScreens.Count -eq 0) { $allScreens = @([System.Windows.Forms.Screen]::PrimaryScreen) }
+    $orderedScreens = @($allScreens | Where-Object { $_.Primary }) + @($allScreens | Where-Object { -not $_.Primary })
+    if ($orderedScreens.Count -eq 0) { $orderedScreens = $allScreens }
+
+    for ($si = 0; $si -lt $orderedScreens.Count; $si++) {
+        $isPrimary = ($si -eq 0)
+        New-SingleMonitorAppDock -TargetScreen $orderedScreens[$si] -IsPrimaryInstance $isPrimary -ModalMode:$ModalMode | Out-Null
+    }
+
     if ($ModalMode) {
-        $dWin.ShowDialog() | Out-Null
+        [System.Windows.Threading.Dispatcher]::Run()
     } else {
-        $dWin.Show()
-        & $recenterDock $dWin
         if ($null -ne $SyncHash.BtnToggleDock) { $SyncHash.BtnToggleDock.Content = "독 끄기" }
-        Write-UiLog "[앱 독] macOS 스타일 플로팅 독(파도 확대 · 바운스 · 우클릭 메뉴 · 시작 자동실행)을 실행했습니다."
+        Write-UiLog "[앱 독] 전체 모니터($($orderedScreens.Count)대) 하단 중앙에 macOS 스타일 플로팅 독을 실행했습니다."
     }
 }
 
