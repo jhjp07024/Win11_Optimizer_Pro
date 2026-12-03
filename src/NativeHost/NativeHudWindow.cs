@@ -54,6 +54,8 @@ namespace Win11OptimizerPro {
         private DateTime _lastWeatherUtc = DateTime.MinValue;
         private bool _isCollapsed;
         private bool _isPinned;
+        private bool _expandedUpward;
+        private int _anchorBottomPx;
         private double _userOpacity = 0.88;
         private bool _clickThrough;
         private bool _weatherBusy;
@@ -294,6 +296,7 @@ namespace Win11OptimizerPro {
 
             _win.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
                 if (e.ButtonState == MouseButtonState.Pressed && !_clickThrough && !_isPinned) {
+                    _expandedUpward = false;
                     try { _win.DragMove(); } catch {}
                 }
             };
@@ -472,6 +475,15 @@ namespace Win11OptimizerPro {
         }
 
         private void ApplyCollapse(bool collapsed, bool save) {
+            int[] beforeRect = null;
+            long hwndBefore = 0;
+            try {
+                if (_win != null && _win.IsVisible) {
+                    hwndBefore = new WindowInteropHelper(_win).Handle.ToInt64();
+                    if (hwndBefore != 0) beforeRect = SystemToolsHelper.GetWindowPhysicalRect(hwndBefore);
+                }
+            } catch {}
+
             _isCollapsed = collapsed;
             _pnlDetails.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
             _bdrWeather.Margin = collapsed ? new Thickness(0) : new Thickness(0, 0, 0, 8);
@@ -482,6 +494,58 @@ namespace Win11OptimizerPro {
                 _lastMetricUtc = DateTime.MinValue;
                 UpdateMetrics();
             }
+
+            if (_win != null && _win.IsVisible) {
+                _win.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate {
+                    ClampPositionAfterResize(collapsed, beforeRect);
+                }));
+            }
+        }
+
+        private void ClampPositionAfterResize(bool collapsed, int[] beforeRect) {
+            try {
+                if (_win == null || !_win.IsVisible) return;
+                long hwnd = new WindowInteropHelper(_win).Handle.ToInt64();
+                if (hwnd == 0) return;
+                int[] curRect = SystemToolsHelper.GetWindowPhysicalRect(hwnd);
+                if (curRect == null || curRect.Length != 4) return;
+
+                int physW = curRect[2] - curRect[0];
+                int physH = curRect[3] - curRect[1];
+                int refCx = (beforeRect != null && beforeRect.Length == 4) ? ((beforeRect[0] + beforeRect[2]) / 2) : ((curRect[0] + curRect[2]) / 2);
+                int refCy = (beforeRect != null && beforeRect.Length == 4) ? ((beforeRect[1] + beforeRect[3]) / 2) : ((curRect[1] + curRect[3]) / 2);
+
+                System.Windows.Forms.Screen scr = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(refCx, refCy));
+                System.Drawing.Rectangle area = scr.WorkingArea;
+
+                int targetX = curRect[0];
+                int targetY = curRect[1];
+
+                if (!collapsed) {
+                    // 펼칠 때 화면 하단을 벗어나면 아래쪽 모서리를 기준으로 위로 펼쳐짐
+                    if (targetY + physH > area.Bottom - 6) {
+                        int anchorB = (beforeRect != null && beforeRect.Length == 4) ? Math.Min(beforeRect[3], area.Bottom - 6) : (area.Bottom - 6);
+                        _expandedUpward = true;
+                        _anchorBottomPx = anchorB;
+                        targetY = Math.Max(area.Top + 6, anchorB - physH);
+                    } else {
+                        _expandedUpward = false;
+                    }
+                } else {
+                    // 위로 펼쳐졌던 상태였다면 접을 때 원래 하단 위치로 자연스럽게 복귀
+                    if (_expandedUpward && _anchorBottomPx > 0) {
+                        targetY = Math.Max(area.Top + 6, Math.Min(area.Bottom - physH - 6, _anchorBottomPx - physH));
+                        _expandedUpward = false;
+                    }
+                }
+
+                targetX = Math.Max(area.Left + 6, Math.Min(area.Right - physW - 6, targetX));
+                targetY = Math.Max(area.Top + 6, Math.Min(area.Bottom - physH - 6, targetY));
+
+                if (targetX != curRect[0] || targetY != curRect[1]) {
+                    SystemToolsHelper.MoveWindowPhysical(hwnd, targetX, targetY);
+                }
+            } catch {}
         }
 
         private void OnTick(object sender, EventArgs e) {

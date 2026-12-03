@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.2 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.3 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -511,7 +511,7 @@ public class SystemToolsHelper {
                     GetClassName(hWnd, cls, cls.Capacity);
                     string clsName = cls.ToString();
                     if (isExplorer) {
-                        if (clsName != "CabinetWClass" && clsName != "ExploreWClass") return true;
+                        if (clsName != "CabinetWClass" && clsName != "ExploreWClass" && clsName != "OperationStatusWindow") return true;
                     }
 
                     StringBuilder sb = new StringBuilder(len + 2);
@@ -637,7 +637,7 @@ public class SystemToolsHelper {
                     GetClassName(hWnd, cls, cls.Capacity);
                     string clsName = cls.ToString();
                     if (pl == "explorer") {
-                        if (clsName != "CabinetWClass" && clsName != "ExploreWClass") return true;
+                        if (clsName != "CabinetWClass" && clsName != "ExploreWClass" && clsName != "OperationStatusWindow") return true;
                     }
 
                     StringBuilder sb = new StringBuilder(len + 2);
@@ -989,7 +989,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v8.2.0.0)"
+        Title="Windows 초기 환경 최적화 (v8.3.0.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1571,7 +1571,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v8.2.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v8.3.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3735,7 +3735,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "8.2.0.0"
+        $data["AppVersion"]     = "8.3.0.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -4437,7 +4437,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v8.2 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v8.3 Pro)"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
     $MainTabControl.Add_SelectionChanged({
@@ -4879,7 +4879,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "8.2.0.0"
+$script:AppVersion = "8.3.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }
@@ -11349,10 +11349,18 @@ function Toggle-SystemHudOverlay {
     $ctx.BdrClock.Tag      = $ctx
     $ctx.BtnCollapse.Tag   = $ctx
 
-    # HUD 날짜/날씨 외 나머지 영역 접기/펴기 (hud_settings.json 영구 저장)
+    # HUD 날짜/날씨 외 나머지 영역 접기/펴기 (hud_settings.json 영구 저장 + 화면 이탈 방지 자동 위치 보정)
     $applyHudCollapse = {
         param($c, [bool]$collapsed, [bool]$save = $true)
         if ($null -eq $c) { return }
+        $beforeRect = $null
+        try {
+            if ($null -ne $c.Win -and $c.Win.IsVisible) {
+                $hBefore = (New-Object System.Windows.Interop.WindowInteropHelper($c.Win)).Handle.ToInt64()
+                if ($hBefore -ne 0) { $beforeRect = [SystemToolsHelper]::GetWindowPhysicalRect($hBefore) }
+            }
+        } catch {}
+
         $c.IsCollapsed = $collapsed
         if ($null -ne $c.PnlDetails) {
             $c.PnlDetails.Visibility = if ($collapsed) { [System.Windows.Visibility]::Collapsed } else { [System.Windows.Visibility]::Visible }
@@ -11373,6 +11381,43 @@ function Toggle-SystemHudOverlay {
         if (-not $collapsed -and $null -ne $c.UpdateFn) {
             try { & $c.UpdateFn $c $true } catch {}
         }
+        try {
+            if ($null -ne $c.Win -and $c.Win.IsVisible) {
+                $c.Win.UpdateLayout()
+                $hNow = (New-Object System.Windows.Interop.WindowInteropHelper($c.Win)).Handle.ToInt64()
+                if ($hNow -ne 0) {
+                    $curRect = [SystemToolsHelper]::GetWindowPhysicalRect($hNow)
+                    if ($null -ne $curRect -and $curRect.Length -eq 4) {
+                        $physW = $curRect[2] - $curRect[0]
+                        $physH = $curRect[3] - $curRect[1]
+                        $cx = if ($null -ne $beforeRect -and $beforeRect.Length -eq 4) { [int](($beforeRect[0] + $beforeRect[2]) / 2) } else { [int](($curRect[0] + $curRect[2]) / 2) }
+                        $cy = if ($null -ne $beforeRect -and $beforeRect.Length -eq 4) { [int](($beforeRect[1] + $beforeRect[3]) / 2) } else { [int](($curRect[1] + $curRect[3]) / 2) }
+                        $scr = [System.Windows.Forms.Screen]::FromPoint((New-Object System.Drawing.Point($cx, $cy)))
+                        $area = $scr.WorkingArea
+                        $tx = $curRect[0]
+                        $ty = $curRect[1]
+                        if (-not $collapsed) {
+                            if (($ty + $physH) -gt ($area.Bottom - 6)) {
+                                $anchorB = if ($null -ne $beforeRect -and $beforeRect.Length -eq 4) { [Math]::Min($beforeRect[3], $area.Bottom - 6) } else { $area.Bottom - 6 }
+                                $c.ExpandedUpward = $true
+                                $c.AnchorBottomPx = $anchorB
+                                $ty = [Math]::Max($area.Top + 6, $anchorB - $physH)
+                            } else {
+                                $c.ExpandedUpward = $false
+                            }
+                        } elseif ($c.ExpandedUpward -and $c.AnchorBottomPx -gt 0) {
+                            $ty = [Math]::Max($area.Top + 6, [Math]::Min($area.Bottom - $physH - 6, $c.AnchorBottomPx - $physH))
+                            $c.ExpandedUpward = $false
+                        }
+                        $tx = [Math]::Max($area.Left + 6, [Math]::Min($area.Right - $physW - 6, $tx))
+                        $ty = [Math]::Max($area.Top + 6, [Math]::Min($area.Bottom - $physH - 6, $ty))
+                        if ($tx -ne $curRect[0] -or $ty -ne $curRect[1]) {
+                            [void][SystemToolsHelper]::MoveWindowPhysical($hNow, $tx, $ty)
+                        }
+                    }
+                }
+            }
+        } catch {}
     }
     $ctx.ApplyCollapseFn = $applyHudCollapse
     $ctx.BtnCollapse.Add_Click({
@@ -14626,15 +14671,16 @@ function New-SingleMonitorAppDock {
                         if ($null -ne $c.HideDockFn) { & $c.HideDockFn $c }
                     }
                 } else {
-                    # 숨김 상태: 해당 모니터 하단 중앙 넓은 영역(독 폭 + 좌우 70px, 최소 620px 폭 / 하단 28px ~ 화면 끝) 마우스오버 시 즉시 복귀
+                    # 숨김 상태: 작업 표시줄이 보이면 작업 표시줄 높이(WorkingArea.Bottom) 이하, 숨김/자동숨김이면 화면 최하단 6px에서만 복귀
                     $zoneW = [Math]::Max(620, $dWPx + 140)
                     $zoneCenter = $sArea.Left + ($sArea.Width / 2.0)
                     $zMinX = [Math]::Max($scr.Bounds.Left, [int][Math]::Floor($zoneCenter - ($zoneW / 2.0)))
                     $zMaxX = [Math]::Min($scr.Bounds.Right, [int][Math]::Ceiling($zoneCenter + ($zoneW / 2.0)))
+                    $triggerTopY = if ((-not $c.HideTaskbarCompletely) -and (($scr.Bounds.Bottom - $scr.WorkingArea.Bottom) -gt 8)) { $scr.WorkingArea.Bottom } else { $scr.Bounds.Bottom - 6 }
                     $inRevealZone = ($pxX -ge $zMinX -and
                                      $pxX -le $zMaxX -and
-                                     $pxY -ge ($sArea.Bottom - 28) -and
-                                     $pxY -le ($scr.Bounds.Bottom + 20))
+                                     $pxY -ge $triggerTopY -and
+                                     $pxY -le ($scr.Bounds.Bottom + 4))
                     if ($inRevealZone) {
                         if ($null -ne $c.ShowDockFn) { & $c.ShowDockFn $c }
                     }

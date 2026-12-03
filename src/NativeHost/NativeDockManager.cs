@@ -116,6 +116,9 @@ namespace Win11OptimizerPro {
         public string ProcName;
         public int WinCount;
         public Ellipse Dot;
+        public ProgressBar ProgressBar;
+        public TextBlock ProgressBadge;
+        public string StatusNote;
         public FrameworkElement Anchor;
     }
 
@@ -259,8 +262,8 @@ namespace Win11OptimizerPro {
                 </StackPanel>
             </Border>
         </StackPanel>
-        <Border x:Name=""BdrDockHotZone"" Height=""22"" MinWidth=""540"" VerticalAlignment=""Bottom"" HorizontalAlignment=""Center""
-                Background=""#01000000"" Visibility=""Collapsed""/>
+        <Border x:Name=""BdrDockHotZone"" Height=""4"" MinWidth=""540"" VerticalAlignment=""Bottom"" HorizontalAlignment=""Center""
+                Background=""#01000000"" IsHitTestVisible=""False"" Visibility=""Collapsed""/>
     </Grid>
 </Window>";
 
@@ -528,15 +531,39 @@ namespace Win11OptimizerPro {
                     RenderTransform = tg
                 };
 
+                Grid iconGrid = new Grid { Width = 40, Height = 40 };
                 ImageSource ico = WidgetCommon.GetWpfIconFromPath(item.Path);
                 if (ico != null) {
-                    btn.Content = new Image { Source = ico, Width = 28, Height = 28 };
+                    iconGrid.Children.Add(new Image { Source = ico, Width = 28, Height = 28, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
                 } else {
-                    btn.Content = new TextBlock {
+                    iconGrid.Children.Add(new TextBlock {
                         Text = string.IsNullOrEmpty(item.Name) ? "?" : item.Name.Substring(0, 1),
-                        Foreground = Brushes.White, FontSize = 16, FontWeight = FontWeights.Bold
-                    };
+                        Foreground = Brushes.White, FontSize = 16, FontWeight = FontWeights.Bold,
+                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                    });
                 }
+
+                ProgressBar pBar = new ProgressBar {
+                    Height = 4, Minimum = 0, Maximum = 100, Value = 0,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(2, 0, 2, 1),
+                    Background = WidgetCommon.GetBrush("#990F172A"),
+                    Foreground = WidgetCommon.GetBrush("#22C55E"),
+                    BorderThickness = new Thickness(0),
+                    Visibility = Visibility.Collapsed
+                };
+                TextBlock pBadge = new TextBlock {
+                    Text = "", FontSize = 8.5, FontWeight = FontWeights.Bold,
+                    Foreground = Brushes.White,
+                    Background = WidgetCommon.GetBrush("#DD15803D"),
+                    Padding = new Thickness(3, 0, 3, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Visibility = Visibility.Collapsed
+                };
+                iconGrid.Children.Add(pBar);
+                iconGrid.Children.Add(pBadge);
+                btn.Content = iconGrid;
 
                 Ellipse dot = new Ellipse {
                     Width = 6, Height = 5,
@@ -549,13 +576,13 @@ namespace Win11OptimizerPro {
                 slot.Children.Add(btn);
                 slot.Children.Add(dot);
 
-                DockSlotRef sref = new DockSlotRef { Item = item, ProcName = procName, Dot = dot, Anchor = slot };
+                DockSlotRef sref = new DockSlotRef { Item = item, ProcName = procName, Dot = dot, ProgressBar = pBar, ProgressBadge = pBadge, StatusNote = "", Anchor = slot };
                 _slotRefs.Add(sref);
 
                 slot.MouseEnter += delegate {
                     _lastActiveUtc = DateTime.UtcNow;
                     AnimateZoom(sc, tr, 1.28, -9.0);
-                    _hoverName.Text = item.Name;
+                    _hoverName.Text = string.IsNullOrEmpty(sref.StatusNote) ? item.Name : (item.Name + "  ·  " + sref.StatusNote);
                     _hoverPill.Opacity = 1.0;
                     if (!string.IsNullOrEmpty(procName) && sref.WinCount > 0) {
                         SchedulePreview(slot, item, procName);
@@ -597,13 +624,74 @@ namespace Win11OptimizerPro {
             }
         }
 
+        private static void CheckActiveDownloads(out string chromiumNote, out string firefoxNote) {
+            chromiumNote = "";
+            firefoxNote = "";
+            try {
+                string dlDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+                if (!Directory.Exists(dlDir)) return;
+                DateTime cutoff = DateTime.UtcNow.AddSeconds(-30);
+                foreach (string fp in Directory.EnumerateFiles(dlDir)) {
+                    string ext = System.IO.Path.GetExtension(fp);
+                    if (string.IsNullOrEmpty(ext)) continue;
+                    bool isCr = ext.Equals(".crdownload", StringComparison.OrdinalIgnoreCase) || ext.Equals(".opdownload", StringComparison.OrdinalIgnoreCase);
+                    bool isFf = ext.Equals(".part", StringComparison.OrdinalIgnoreCase);
+                    if (!isCr && !isFf) continue;
+                    try {
+                        FileInfo fi = new FileInfo(fp);
+                        if (fi.LastWriteTimeUtc < cutoff) continue;
+                        double mb = fi.Length / (1024.0 * 1024.0);
+                        string note = (mb >= 1.0) ? string.Format("⬇ 다운로드 중 ({0:0.1} MB)", mb) : "⬇ 다운로드 중";
+                        if (isCr && string.IsNullOrEmpty(chromiumNote)) chromiumNote = note;
+                        if (isFf && string.IsNullOrEmpty(firefoxNote)) firefoxNote = note;
+                    } catch {}
+                }
+            } catch {}
+        }
+
+        private static bool TryExtractWindowProgress(DockWindowInfo[] wins, string procLower, out int pct, out bool indeterminate, out string note) {
+            pct = -1;
+            indeterminate = false;
+            note = "";
+            if (wins == null || wins.Length == 0) return false;
+            foreach (DockWindowInfo w in wins) {
+                if (w == null || string.IsNullOrWhiteSpace(w.Title)) continue;
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(w.Title, @"(\d{1,3})\s*%");
+                if (m.Success) {
+                    int v;
+                    if (int.TryParse(m.Groups[1].Value, out v) && v >= 0 && v <= 100) {
+                        pct = v;
+                        note = string.Format("{0}% 진행 중", v);
+                        return true;
+                    }
+                }
+                if (procLower == "explorer") {
+                    string t = w.Title;
+                    if (t.IndexOf("복사", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        t.IndexOf("이동", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        t.IndexOf("삭제", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        t.IndexOf("Copying", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        t.IndexOf("Moving", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        indeterminate = true;
+                        note = "파일 전송 중";
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private void RefreshRunningDotsAndUnpinned() {
+            string crDlNote, ffDlNote;
+            CheckActiveDownloads(out crDlNote, out ffDlNote);
+
             HashSet<string> pinnedProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (DockSlotRef sr in _slotRefs) {
                 if (!string.IsNullOrEmpty(sr.ProcName)) pinnedProcs.Add(sr.ProcName);
                 int cnt = 0;
+                DockWindowInfo[] wins = null;
                 if (!string.IsNullOrEmpty(sr.ProcName)) {
-                    DockWindowInfo[] wins = SystemToolsHelper.GetWindowsByProcessName(sr.ProcName);
+                    wins = SystemToolsHelper.GetWindowsByProcessName(sr.ProcName);
                     cnt = (wins != null) ? wins.Length : 0;
                 }
                 sr.WinCount = cnt;
@@ -613,6 +701,35 @@ namespace Win11OptimizerPro {
                     sr.Dot.Width = 6; sr.Dot.Opacity = 1.0;
                 } else {
                     sr.Dot.Opacity = 0.0;
+                }
+
+                // 진행률 / 다운로드 표시 업데이트 (탐색기 복사·이동, 브라우저 다운로드, 압축/설치 % 진행)
+                string pl = (sr.ProcName ?? "").ToLowerInvariant();
+                int pct = -1; bool indet = false; string note = "";
+                bool hasProg = (cnt > 0) && TryExtractWindowProgress(wins, pl, out pct, out indet, out note);
+                if (!hasProg && cnt > 0) {
+                    bool isCrBrowser = (pl == "chrome" || pl == "msedge" || pl == "brave" || pl == "whale" || pl == "opera" || pl == "vivaldi");
+                    if (isCrBrowser && !string.IsNullOrEmpty(crDlNote)) {
+                        hasProg = true; indet = true; pct = -1; note = crDlNote;
+                    } else if (pl == "firefox" && !string.IsNullOrEmpty(ffDlNote)) {
+                        hasProg = true; indet = true; pct = -1; note = ffDlNote;
+                    }
+                }
+                sr.StatusNote = hasProg ? note : "";
+                if (sr.ProgressBar != null) {
+                    if (hasProg) {
+                        sr.ProgressBar.Visibility = Visibility.Visible;
+                        sr.ProgressBar.IsIndeterminate = indet;
+                        if (!indet && pct >= 0) sr.ProgressBar.Value = pct;
+                        if (sr.ProgressBadge != null) {
+                            sr.ProgressBadge.Text = (!indet && pct >= 0) ? (pct + "%") : "⬇";
+                            sr.ProgressBadge.Visibility = Visibility.Visible;
+                        }
+                    } else {
+                        sr.ProgressBar.Visibility = Visibility.Collapsed;
+                        sr.ProgressBar.IsIndeterminate = false;
+                        if (sr.ProgressBadge != null) sr.ProgressBadge.Visibility = Visibility.Collapsed;
+                    }
                 }
             }
 
@@ -1223,7 +1340,11 @@ namespace Win11OptimizerPro {
                 double center = area.Left + (area.Width / 2.0);
                 int minX = Math.Max(_screen.Bounds.Left, (int)Math.Floor(center - zoneW / 2.0));
                 int maxX = Math.Min(_screen.Bounds.Right, (int)Math.Ceiling(center + zoneW / 2.0));
-                if (cur.X >= minX && cur.X <= maxX && cur.Y >= area.Bottom - 28 && cur.Y <= _screen.Bounds.Bottom + 20) {
+                // 작업 표시줄이 보일 때는 딱 작업 표시줄 높이(WorkingArea.Bottom) 이하, 숨김/자동숨김일 때는 화면 최하단 6px에서만 반응
+                int triggerTopY = (!_cfg.HideTaskbarCompletely && (_screen.Bounds.Bottom - _screen.WorkingArea.Bottom) > 8)
+                    ? _screen.WorkingArea.Bottom
+                    : (_screen.Bounds.Bottom - 6);
+                if (cur.X >= minX && cur.X <= maxX && cur.Y >= triggerTopY && cur.Y <= _screen.Bounds.Bottom + 4) {
                     ShowDock();
                 }
             }

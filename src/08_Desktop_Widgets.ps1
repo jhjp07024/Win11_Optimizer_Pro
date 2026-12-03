@@ -347,10 +347,18 @@ function Toggle-SystemHudOverlay {
     $ctx.BdrClock.Tag      = $ctx
     $ctx.BtnCollapse.Tag   = $ctx
 
-    # HUD 날짜/날씨 외 나머지 영역 접기/펴기 (hud_settings.json 영구 저장)
+    # HUD 날짜/날씨 외 나머지 영역 접기/펴기 (hud_settings.json 영구 저장 + 화면 이탈 방지 자동 위치 보정)
     $applyHudCollapse = {
         param($c, [bool]$collapsed, [bool]$save = $true)
         if ($null -eq $c) { return }
+        $beforeRect = $null
+        try {
+            if ($null -ne $c.Win -and $c.Win.IsVisible) {
+                $hBefore = (New-Object System.Windows.Interop.WindowInteropHelper($c.Win)).Handle.ToInt64()
+                if ($hBefore -ne 0) { $beforeRect = [SystemToolsHelper]::GetWindowPhysicalRect($hBefore) }
+            }
+        } catch {}
+
         $c.IsCollapsed = $collapsed
         if ($null -ne $c.PnlDetails) {
             $c.PnlDetails.Visibility = if ($collapsed) { [System.Windows.Visibility]::Collapsed } else { [System.Windows.Visibility]::Visible }
@@ -371,6 +379,43 @@ function Toggle-SystemHudOverlay {
         if (-not $collapsed -and $null -ne $c.UpdateFn) {
             try { & $c.UpdateFn $c $true } catch {}
         }
+        try {
+            if ($null -ne $c.Win -and $c.Win.IsVisible) {
+                $c.Win.UpdateLayout()
+                $hNow = (New-Object System.Windows.Interop.WindowInteropHelper($c.Win)).Handle.ToInt64()
+                if ($hNow -ne 0) {
+                    $curRect = [SystemToolsHelper]::GetWindowPhysicalRect($hNow)
+                    if ($null -ne $curRect -and $curRect.Length -eq 4) {
+                        $physW = $curRect[2] - $curRect[0]
+                        $physH = $curRect[3] - $curRect[1]
+                        $cx = if ($null -ne $beforeRect -and $beforeRect.Length -eq 4) { [int](($beforeRect[0] + $beforeRect[2]) / 2) } else { [int](($curRect[0] + $curRect[2]) / 2) }
+                        $cy = if ($null -ne $beforeRect -and $beforeRect.Length -eq 4) { [int](($beforeRect[1] + $beforeRect[3]) / 2) } else { [int](($curRect[1] + $curRect[3]) / 2) }
+                        $scr = [System.Windows.Forms.Screen]::FromPoint((New-Object System.Drawing.Point($cx, $cy)))
+                        $area = $scr.WorkingArea
+                        $tx = $curRect[0]
+                        $ty = $curRect[1]
+                        if (-not $collapsed) {
+                            if (($ty + $physH) -gt ($area.Bottom - 6)) {
+                                $anchorB = if ($null -ne $beforeRect -and $beforeRect.Length -eq 4) { [Math]::Min($beforeRect[3], $area.Bottom - 6) } else { $area.Bottom - 6 }
+                                $c.ExpandedUpward = $true
+                                $c.AnchorBottomPx = $anchorB
+                                $ty = [Math]::Max($area.Top + 6, $anchorB - $physH)
+                            } else {
+                                $c.ExpandedUpward = $false
+                            }
+                        } elseif ($c.ExpandedUpward -and $c.AnchorBottomPx -gt 0) {
+                            $ty = [Math]::Max($area.Top + 6, [Math]::Min($area.Bottom - $physH - 6, $c.AnchorBottomPx - $physH))
+                            $c.ExpandedUpward = $false
+                        }
+                        $tx = [Math]::Max($area.Left + 6, [Math]::Min($area.Right - $physW - 6, $tx))
+                        $ty = [Math]::Max($area.Top + 6, [Math]::Min($area.Bottom - $physH - 6, $ty))
+                        if ($tx -ne $curRect[0] -or $ty -ne $curRect[1]) {
+                            [void][SystemToolsHelper]::MoveWindowPhysical($hNow, $tx, $ty)
+                        }
+                    }
+                }
+            }
+        } catch {}
     }
     $ctx.ApplyCollapseFn = $applyHudCollapse
     $ctx.BtnCollapse.Add_Click({
@@ -3624,15 +3669,16 @@ function New-SingleMonitorAppDock {
                         if ($null -ne $c.HideDockFn) { & $c.HideDockFn $c }
                     }
                 } else {
-                    # 숨김 상태: 해당 모니터 하단 중앙 넓은 영역(독 폭 + 좌우 70px, 최소 620px 폭 / 하단 28px ~ 화면 끝) 마우스오버 시 즉시 복귀
+                    # 숨김 상태: 작업 표시줄이 보이면 작업 표시줄 높이(WorkingArea.Bottom) 이하, 숨김/자동숨김이면 화면 최하단 6px에서만 복귀
                     $zoneW = [Math]::Max(620, $dWPx + 140)
                     $zoneCenter = $sArea.Left + ($sArea.Width / 2.0)
                     $zMinX = [Math]::Max($scr.Bounds.Left, [int][Math]::Floor($zoneCenter - ($zoneW / 2.0)))
                     $zMaxX = [Math]::Min($scr.Bounds.Right, [int][Math]::Ceiling($zoneCenter + ($zoneW / 2.0)))
+                    $triggerTopY = if ((-not $c.HideTaskbarCompletely) -and (($scr.Bounds.Bottom - $scr.WorkingArea.Bottom) -gt 8)) { $scr.WorkingArea.Bottom } else { $scr.Bounds.Bottom - 6 }
                     $inRevealZone = ($pxX -ge $zMinX -and
                                      $pxX -le $zMaxX -and
-                                     $pxY -ge ($sArea.Bottom - 28) -and
-                                     $pxY -le ($scr.Bounds.Bottom + 20))
+                                     $pxY -ge $triggerTopY -and
+                                     $pxY -le ($scr.Bounds.Bottom + 4))
                     if ($inRevealZone) {
                         if ($null -ne $c.ShowDockFn) { & $c.ShowDockFn $c }
                     }
