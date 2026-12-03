@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.4 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.5 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -60,6 +60,23 @@ public class DockRunningApp {
     public string DisplayName;
     public int WindowCount;
     public long FirstHwnd;
+}
+
+public class NativeMonitorInfo {
+    public string DeviceName;
+    public bool IsPrimary;
+    public int Left;
+    public int Top;
+    public int Right;
+    public int Bottom;
+    public int WorkLeft;
+    public int WorkTop;
+    public int WorkRight;
+    public int WorkBottom;
+    public int Width { get { return Right - Left; } }
+    public int Height { get { return Bottom - Top; } }
+    public int WorkWidth { get { return WorkRight - WorkLeft; } }
+    public int WorkHeight { get { return WorkBottom - WorkTop; } }
 }
 
 public class DisplayHelper {
@@ -374,6 +391,9 @@ public class SystemToolsHelper {
 
     public static bool SetTaskbarCompletelyHidden(bool hide) {
         try {
+            if (!hide) {
+                RestoreTaskbarAlphaAndHide(false);
+            }
             if (hide) {
                 SetTaskbarAutoHide(true);
             }
@@ -417,6 +437,45 @@ public class SystemToolsHelper {
         } catch {
             return false;
         }
+    }
+
+    public static int[] RegisterBottomAppBar(long hwndVal, int screenLeft, int screenTop, int screenRight, int screenBottom, int heightPx, bool flushToBottom) {
+        try {
+            IntPtr hWnd = new IntPtr(hwndVal);
+            if (hWnd == IntPtr.Zero) return null;
+            APPBARDATA abd = new APPBARDATA();
+            abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+            abd.hWnd = hWnd;
+            abd.uCallbackMessage = 0x0400 + 201; // WM_USER + 201
+            SHAppBarMessage(0x00000000, ref abd); // ABM_NEW
+
+            abd.uEdge = 3; // ABE_BOTTOM
+            abd.rc.Left = screenLeft;
+            abd.rc.Right = screenRight;
+            abd.rc.Bottom = screenBottom;
+            abd.rc.Top = screenBottom - heightPx;
+            SHAppBarMessage(0x00000002, ref abd); // ABM_QUERYPOS
+            if (flushToBottom) {
+                // 작업 표시줄 숨김/자동숨김 시 숨겨진 작업 표시줄 높이(48px)만큼 뜨는 현상 제거 -> 모니터 최하단 밀착 예약
+                abd.rc.Bottom = screenBottom;
+            }
+            abd.rc.Top = abd.rc.Bottom - heightPx;
+            SHAppBarMessage(0x00000003, ref abd); // ABM_SETPOS
+            return new int[] { abd.rc.Left, abd.rc.Top, abd.rc.Right, abd.rc.Bottom };
+        } catch {
+            return null;
+        }
+    }
+
+    public static void UnregisterAppBar(long hwndVal) {
+        try {
+            IntPtr hWnd = new IntPtr(hwndVal);
+            if (hWnd == IntPtr.Zero) return;
+            APPBARDATA abd = new APPBARDATA();
+            abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+            abd.hWnd = hWnd;
+            SHAppBarMessage(0x00000001, ref abd); // ABM_REMOVE
+        } catch {}
     }
 
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -901,6 +960,103 @@ public class SystemToolsHelper {
         } catch {}
     }
 
+    public static bool IsTrayOverflowVisible() {
+        try {
+            IntPtr h1 = FindWindow("TopLevelWindowForOverflowXamlIsland", null);
+            if (h1 != IntPtr.Zero && IsWindowVisible(h1)) return true;
+            IntPtr h2 = FindWindow("NotifyIconOverflowWindow", null);
+            if (h2 != IntPtr.Zero && IsWindowVisible(h2)) return true;
+        } catch {}
+        return false;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    public static void RestoreTaskbarAlphaAndHide(bool reHide) {
+        try {
+            IntPtr hTray = FindWindow("Shell_TrayWnd", null);
+            if (hTray != IntPtr.Zero) {
+                if (reHide) ShowWindow(hTray, 0); // SW_HIDE
+                int ex = GetWindowLong(hTray, -20);
+                if ((ex & 0x00080000) != 0) {
+                    SetLayeredWindowAttributes(hTray, 0, 255, 2); // LWA_ALPHA = 255
+                    SetWindowLong(hTray, -20, ex & ~0x00080000);
+                }
+            }
+            IntPtr hSec = IntPtr.Zero;
+            while (true) {
+                hSec = FindWindowEx(IntPtr.Zero, hSec, "Shell_SecondaryTrayWnd", null);
+                if (hSec == IntPtr.Zero) break;
+                if (reHide) ShowWindow(hSec, 0);
+                int exs = GetWindowLong(hSec, -20);
+                if ((exs & 0x00080000) != 0) {
+                    SetLayeredWindowAttributes(hSec, 0, 255, 2);
+                    SetWindowLong(hSec, -20, exs & ~0x00080000);
+                }
+            }
+        } catch {}
+    }
+
+    public static void CloseSystemTrayOverflow(bool reHideTaskbar) {
+        try {
+            IntPtr h1 = FindWindow("TopLevelWindowForOverflowXamlIsland", null);
+            IntPtr h2 = FindWindow("NotifyIconOverflowWindow", null);
+            IntPtr target = (h1 != IntPtr.Zero && IsWindowVisible(h1)) ? h1 : ((h2 != IntPtr.Zero && IsWindowVisible(h2)) ? h2 : IntPtr.Zero);
+            if (target != IntPtr.Zero) {
+                // ShowWindow(SW_HIDE) 대신 네이티브 ESC 닫기 + 바탕화면 포커스 이동으로 XAML 내부 상태까지 깔끔히 초기화
+                SetForegroundWindow(target);
+                System.Threading.Thread.Sleep(30);
+                keybd_event(0x1B, 0, 0, UIntPtr.Zero); // VK_ESCAPE
+                keybd_event(0x1B, 0, 2, UIntPtr.Zero); // KEYEVENTF_KEYUP
+                System.Threading.Thread.Sleep(60);
+                IntPtr hShell = GetShellWindow();
+                if (hShell != IntPtr.Zero) SetForegroundWindow(hShell);
+            }
+            RestoreTaskbarAlphaAndHide(reHideTaskbar);
+            if (reHideTaskbar) {
+                SetTaskbarCompletelyHidden(true);
+            }
+        } catch {}
+    }
+
+    public static bool OpenSystemTrayOverflow() {
+        bool wasHidden = false;
+        try {
+            // 이전 포커스가 트레이 내부 아이콘에 남아있지 않도록 먼저 셸/바탕화면으로 포커스 초기화
+            IntPtr hShell = GetShellWindow();
+            if (hShell != IntPtr.Zero) {
+                SetForegroundWindow(hShell);
+                System.Threading.Thread.Sleep(30);
+            }
+            IntPtr hTray = FindWindow("Shell_TrayWnd", null);
+            if (hTray != IntPtr.Zero && !IsWindowVisible(hTray)) {
+                wasHidden = true;
+                // 작업 표시줄을 투명(Alpha=0)으로 만든 채 활성화해 작업 표시줄 노출 없이 트레이 팝업만 띄움
+                int ex = GetWindowLong(hTray, -20);
+                SetWindowLong(hTray, -20, ex | 0x00080000); // WS_EX_LAYERED
+                SetLayeredWindowAttributes(hTray, 0, 0, 2); // Alpha = 0 (완전 투명)
+                // 보조 모니터 작업 표시줄도 함께 투명 처리해 Win+B 시 다른 모니터에 나타나는 현상 차단
+                IntPtr hSec = IntPtr.Zero;
+                while (true) {
+                    hSec = FindWindowEx(IntPtr.Zero, hSec, "Shell_SecondaryTrayWnd", null);
+                    if (hSec == IntPtr.Zero) break;
+                    int exs = GetWindowLong(hSec, -20);
+                    SetWindowLong(hSec, -20, exs | 0x00080000);
+                    SetLayeredWindowAttributes(hSec, 0, 0, 2);
+                }
+                ShowWindow(hTray, 5); // SW_SHOW
+                System.Threading.Thread.Sleep(75);
+            }
+            // Win+B로 트레이 '^' 화살표에 포커스 후 Space로 숨겨진 아이콘 팝업 열기
+            SendWinKeyCombo(0x42); // 'B'
+            System.Threading.Thread.Sleep(115);
+            keybd_event(0x20, 0, 0, UIntPtr.Zero); // VK_SPACE
+            keybd_event(0x20, 0, 2, UIntPtr.Zero); // KEYEVENTF_KEYUP
+        } catch {}
+        return wasHidden;
+    }
+
     [DllImport("imm32.dll")]
     public static extern IntPtr ImmGetDefaultIMEWnd(IntPtr hWnd);
 
@@ -976,6 +1132,52 @@ public class SystemToolsHelper {
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    public struct MONITORINFOEX {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szDevice;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
+
+    public static NativeMonitorInfo[] GetAllMonitorsPhysical() {
+        List<NativeMonitorInfo> list = new List<NativeMonitorInfo>();
+        try {
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr hMon, IntPtr hdc, ref RECT r, IntPtr data) {
+                try {
+                    MONITORINFOEX mi = new MONITORINFOEX();
+                    mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+                    if (GetMonitorInfo(hMon, ref mi)) {
+                        NativeMonitorInfo info = new NativeMonitorInfo();
+                        info.DeviceName = mi.szDevice ?? "";
+                        info.IsPrimary = ((mi.dwFlags & 1) != 0);
+                        info.Left = mi.rcMonitor.Left;
+                        info.Top = mi.rcMonitor.Top;
+                        info.Right = mi.rcMonitor.Right;
+                        info.Bottom = mi.rcMonitor.Bottom;
+                        info.WorkLeft = mi.rcWork.Left;
+                        info.WorkTop = mi.rcWork.Top;
+                        info.WorkRight = mi.rcWork.Right;
+                        info.WorkBottom = mi.rcWork.Bottom;
+                        list.Add(info);
+                    }
+                } catch {}
+                return true;
+            }, IntPtr.Zero);
+        } catch {}
+        return list.ToArray();
+    }
 
     public static int[] GetWindowPhysicalRect(long hwndVal) {
         try {

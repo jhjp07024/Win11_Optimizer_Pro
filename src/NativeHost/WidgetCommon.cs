@@ -331,6 +331,48 @@ namespace Win11OptimizerPro {
         private static WeatherSnapshot _cachedWeather;
         private static readonly object _weatherLock = new object();
 
+        // 멀티 모니터 앱 독이 공유하는 경량 CPU/RAM 샘플러 (중복 PerformanceCounter 방지)
+        private static PerformanceCounter _sharedCpuCounter;
+        private static bool _sharedCpuInitStarted;
+        private static volatile int _sharedCpuPct;
+        private static DateTime _lastSharedSampleUtc = DateTime.MinValue;
+        private static bool _sharedCpuBusy;
+
+        public static void GetQuickCpuRam(out int cpuPct, out int ramPct, out double usedGb, out double totalGb) {
+            if (!_sharedCpuInitStarted) {
+                _sharedCpuInitStarted = true;
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                    try {
+                        _sharedCpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total", true);
+                        _sharedCpuCounter.NextValue();
+                    } catch {}
+                });
+            }
+            if (!_sharedCpuBusy && _sharedCpuCounter != null && (DateTime.UtcNow - _lastSharedSampleUtc).TotalSeconds >= 1.4) {
+                _sharedCpuBusy = true;
+                _lastSharedSampleUtc = DateTime.UtcNow;
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                    try {
+                        int v = (int)Math.Round(_sharedCpuCounter.NextValue());
+                        if (v < 0) v = 0; if (v > 100) v = 100;
+                        _sharedCpuPct = v;
+                    } catch {}
+                    finally { _sharedCpuBusy = false; }
+                });
+            }
+            cpuPct = _sharedCpuPct;
+            ramPct = 0; usedGb = 0; totalGb = 0;
+            try {
+                MEMORYSTATUSEX ms = new MEMORYSTATUSEX();
+                ms.dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+                if (GlobalMemoryStatusEx(ref ms)) {
+                    ramPct = (int)ms.dwMemoryLoad;
+                    totalGb = ms.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
+                    usedGb  = (ms.ullTotalPhys - ms.ullAvailPhys) / (1024.0 * 1024.0 * 1024.0);
+                }
+            } catch {}
+        }
+
         public static void DecodeWmoCode(int code, out string icon, out string desc) {
             if (code == 0) { icon = "☀️"; desc = "맑음"; return; }
             if (code <= 3) { icon = "⛅"; desc = "구름 조금"; return; }

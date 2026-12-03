@@ -81,6 +81,17 @@ namespace Win11OptimizerPro {
         private TextBlock _txtOpacity;
         private Border _bdrClock;
         private Border _bdrWeather;
+        private StackPanel _pnlFull;
+        private Grid _pnlMiniBar;
+        private ScaleTransform _miniBarScale;
+        private Border _bdrMiniClock;
+        private TextBlock _txtMiniTime;
+        private TextBlock _txtMiniDate;
+        private Border _bdrMiniWeather;
+        private TextBlock _txtMiniWTop;
+        private TextBlock _txtMiniWBot;
+        private Button _btnMiniExpand;
+        private Button _btnMiniClose;
         private StackPanel _pnlDetails;
         private TextBlock _txtDate;
         private TextBlock _txtTime;
@@ -110,18 +121,49 @@ namespace Win11OptimizerPro {
             string xaml = @"
 <Window xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation""
         xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml""
-        Title=""Win11 Live HUD"" Width=""292"" SizeToContent=""Height""
+        Title=""Win11 Live HUD"" SizeToContent=""WidthAndHeight""
         WindowStyle=""None"" AllowsTransparency=""True"" Background=""Transparent""
         Topmost=""True"" ShowInTaskbar=""False"" ResizeMode=""NoResize""
         FontFamily=""Malgun Gothic"">
-    <Border CornerRadius=""16"" BorderThickness=""1.2"" BorderBrush=""#5538BDF8"" Padding=""13,10,13,11"">
+    <Border x:Name=""BdrHudRoot"" CornerRadius=""16"" BorderThickness=""1.2"" BorderBrush=""#5538BDF8"" Padding=""13,10,13,11"">
         <Border.Background>
             <LinearGradientBrush StartPoint=""0,0"" EndPoint=""0,1"">
                 <GradientStop Color=""#E80F172A"" Offset=""0.0""/>
                 <GradientStop Color=""#F01E293B"" Offset=""1.0""/>
             </LinearGradientBrush>
         </Border.Background>
-        <StackPanel>
+        <Grid>
+            <!-- 접힘 상태 전용: 앱 독과 픽셀 단위 동일 높이의 슬림 가로 미니 바 -->
+            <Grid x:Name=""PnlHudMiniBar"" Height=""54"" Visibility=""Collapsed"">
+                <Grid.LayoutTransform>
+                    <ScaleTransform x:Name=""MiniBarScale"" ScaleX=""1"" ScaleY=""1""/>
+                </Grid.LayoutTransform>
+                <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
+                    <Border x:Name=""BdrMiniClock"" Background=""#440F172A"" BorderBrush=""#4438BDF8"" BorderThickness=""1""
+                            CornerRadius=""9"" Padding=""12,2"" Margin=""0,0,6,0"" Cursor=""Hand"" ToolTip=""클릭하여 미니 달력 열기/닫기"">
+                        <StackPanel VerticalAlignment=""Center"">
+                            <TextBlock x:Name=""TxtMiniTime"" Text=""--:--:--"" Foreground=""#F8FAFC"" FontFamily=""Consolas"" FontSize=""21"" FontWeight=""Bold"" Margin=""0,-2,0,-2"" HorizontalAlignment=""Center""/>
+                            <TextBlock x:Name=""TxtMiniDate"" Text=""--월 --일 (-)"" Foreground=""#94A3B8"" FontSize=""10.5"" FontWeight=""SemiBold"" HorizontalAlignment=""Center""/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name=""BdrMiniWeather"" Background=""#401E293B"" BorderBrush=""#4464748B"" BorderThickness=""1""
+                            CornerRadius=""9"" Padding=""10,2"" Margin=""0,0,6,0"" Cursor=""Hand"" ToolTip=""클릭하여 날씨 지역 설정"">
+                        <StackPanel VerticalAlignment=""Center"">
+                            <TextBlock x:Name=""TxtMiniWTop"" Text=""⛅ --°"" Foreground=""#FDE047"" FontSize=""13"" FontWeight=""Bold"" HorizontalAlignment=""Center""/>
+                            <TextBlock x:Name=""TxtMiniWBot"" Text=""날씨 로딩"" Foreground=""#94A3B8"" FontSize=""10"" FontWeight=""SemiBold"" HorizontalAlignment=""Center"" MaxWidth=""86"" TextTrimming=""CharacterEllipsis""/>
+                        </StackPanel>
+                    </Border>
+                    <Button x:Name=""BtnMiniExpand"" Content=""▼"" Width=""26"" Height=""42"" Margin=""0,0,4,0""
+                            Background=""#33475569"" Foreground=""#38BDF8"" BorderBrush=""#4464748B"" BorderThickness=""1""
+                            FontSize=""10.5"" FontWeight=""Bold"" Cursor=""Hand"" ToolTip=""상세 HUD 펼치기""/>
+                    <Button x:Name=""BtnMiniClose"" Content=""✕"" Width=""24"" Height=""42""
+                            Background=""#33EF4444"" Foreground=""#FCA5A5"" BorderBrush=""#44EF4444"" BorderThickness=""1""
+                            FontSize=""10.5"" FontWeight=""Bold"" Cursor=""Hand"" ToolTip=""HUD 닫기""/>
+                </StackPanel>
+            </Grid>
+
+            <!-- 펼침 상태: 전체 세로 HUD -->
+            <StackPanel x:Name=""PnlHudFull"" Width=""266"">
             <Grid Margin=""0,0,0,7"">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width=""*""/>
@@ -253,6 +295,7 @@ namespace Win11OptimizerPro {
                 </Grid>
             </StackPanel>
         </StackPanel>
+        </Grid>
     </Border>
 </Window>";
 
@@ -267,6 +310,17 @@ namespace Win11OptimizerPro {
             _txtOpacity     = (TextBlock)_win.FindName("TxtHudOpacity");
             _bdrClock       = (Border)_win.FindName("BdrHudClock");
             _bdrWeather     = (Border)_win.FindName("BdrHudWeather");
+            _pnlFull        = (StackPanel)_win.FindName("PnlHudFull");
+            _pnlMiniBar     = (Grid)_win.FindName("PnlHudMiniBar");
+            _miniBarScale   = (ScaleTransform)_win.FindName("MiniBarScale");
+            _bdrMiniClock   = (Border)_win.FindName("BdrMiniClock");
+            _txtMiniTime    = (TextBlock)_win.FindName("TxtMiniTime");
+            _txtMiniDate    = (TextBlock)_win.FindName("TxtMiniDate");
+            _bdrMiniWeather = (Border)_win.FindName("BdrMiniWeather");
+            _txtMiniWTop    = (TextBlock)_win.FindName("TxtMiniWTop");
+            _txtMiniWBot    = (TextBlock)_win.FindName("TxtMiniWBot");
+            _btnMiniExpand  = (Button)_win.FindName("BtnMiniExpand");
+            _btnMiniClose   = (Button)_win.FindName("BtnMiniClose");
             _pnlDetails     = (StackPanel)_win.FindName("PnlHudDetails");
             _txtDate        = (TextBlock)_win.FindName("TxtHudDate");
             _txtTime        = (TextBlock)_win.FindName("TxtHudTime");
@@ -291,7 +345,7 @@ namespace Win11OptimizerPro {
             _btnOpenMain    = (Button)_win.FindName("BtnHudOpenMain");
 
             Rect wa = SystemParameters.WorkArea;
-            _win.Left = Math.Max(wa.Left + 8, wa.Right - _win.Width - 18);
+            _win.Left = Math.Max(wa.Left + 8, wa.Right - 292.0 - 18);
             _win.Top  = wa.Top + 18;
 
             _win.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
@@ -305,6 +359,24 @@ namespace Win11OptimizerPro {
                 e.Handled = true;
                 ToggleMiniCalendar();
             };
+            if (_bdrMiniClock != null) {
+                _bdrMiniClock.PreviewMouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
+                    e.Handled = true;
+                    ToggleMiniCalendar();
+                };
+            }
+            if (_bdrMiniWeather != null) {
+                _bdrMiniWeather.PreviewMouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
+                    e.Handled = true;
+                    ShowCityPickerDialog();
+                };
+            }
+            if (_btnMiniExpand != null) {
+                _btnMiniExpand.Click += delegate { ApplyCollapse(false, true); };
+            }
+            if (_btnMiniClose != null) {
+                _btnMiniClose.Click += delegate { _win.Close(); };
+            }
 
             _btnOpDown.Click += delegate {
                 ApplyOpacity(Math.Max(0.30, Math.Round(_userOpacity - 0.10, 2)), true);
@@ -485,6 +557,26 @@ namespace Win11OptimizerPro {
             } catch {}
 
             _isCollapsed = collapsed;
+            if (_pnlFull != null && _pnlMiniBar != null) {
+                _pnlFull.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+                _pnlMiniBar.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
+            }
+            Border rootBdr = _win.FindName("BdrHudRoot") as Border;
+            if (rootBdr != null) {
+                // 현재 모니터 앱 독 스케일과 동일하게 맞춰 픽셀 단위 1:1 높이 일치
+                double dockSc = 1.0;
+                try {
+                    int cx = (beforeRect != null && beforeRect.Length == 4) ? ((beforeRect[0] + beforeRect[2]) / 2) : 100;
+                    int cy = (beforeRect != null && beforeRect.Length == 4) ? ((beforeRect[1] + beforeRect[3]) / 2) : 100;
+                    dockSc = NativeDockManager.GetScaleForPoint(cx, cy);
+                } catch {}
+                if (_miniBarScale != null) {
+                    _miniBarScale.ScaleX = dockSc;
+                    _miniBarScale.ScaleY = dockSc;
+                }
+                double padV = Math.Round(8.0 * dockSc);
+                rootBdr.Padding = collapsed ? new Thickness(11, padV, 11, padV) : new Thickness(13, 10, 13, 11);
+            }
             _pnlDetails.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
             _bdrWeather.Margin = collapsed ? new Thickness(0) : new Thickness(0, 0, 0, 8);
             _btnCollapse.Content = collapsed ? "▼" : "▲";
@@ -566,6 +658,8 @@ namespace Win11OptimizerPro {
             string[] days = new string[] { "일", "월", "화", "수", "목", "금", "토" };
             _txtDate.Text = string.Format("{0:yyyy}년 {0:MM}월 {0:dd}일 ({1})", now, days[(int)now.DayOfWeek]);
             _txtTime.Text = now.ToString("HH:mm:ss");
+            if (_txtMiniTime != null) _txtMiniTime.Text = now.ToString("HH:mm:ss");
+            if (_txtMiniDate != null) _txtMiniDate.Text = string.Format("{0}월 {1}일 ({2})", now.Month, now.Day, days[(int)now.DayOfWeek]);
         }
 
         private void UpdateMetrics() {
@@ -752,6 +846,8 @@ namespace Win11OptimizerPro {
                                         _txtWeatherIcon.Text = icon;
                                         _txtWeatherMain.Text = string.Format("{0}  {1:0.0}°C  ({2})", city, temp, desc);
                                         _txtWeatherSub.Text  = string.Format("습도 {0}% · 바람 {1:0.0} km/h", hum, wind);
+                                        if (_txtMiniWTop != null) _txtMiniWTop.Text = string.Format("{0} {1:0.0}°", icon, temp);
+                                        if (_txtMiniWBot != null) _txtMiniWBot.Text = string.Format("{0} · {1}", city, desc);
                                     }));
                                 }
                             }

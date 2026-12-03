@@ -40,13 +40,20 @@ namespace Win11OptimizerPro {
             if (IsAnyVisible) return;
             _docks.Clear();
 
-            System.Windows.Forms.Screen[] all = System.Windows.Forms.Screen.AllScreens;
-            List<System.Windows.Forms.Screen> ordered = new List<System.Windows.Forms.Screen>();
+            NativeMonitorInfo[] all = SystemToolsHelper.GetAllMonitorsPhysical();
+            List<NativeMonitorInfo> ordered = new List<NativeMonitorInfo>();
             if (all != null && all.Length > 0) {
-                foreach (System.Windows.Forms.Screen s in all) if (s.Primary) ordered.Add(s);
-                foreach (System.Windows.Forms.Screen s in all) if (!s.Primary) ordered.Add(s);
+                foreach (NativeMonitorInfo m in all) if (m.IsPrimary) ordered.Add(m);
+                foreach (NativeMonitorInfo m in all) if (!m.IsPrimary) ordered.Add(m);
             }
-            if (ordered.Count == 0) ordered.Add(System.Windows.Forms.Screen.PrimaryScreen);
+            if (ordered.Count == 0) {
+                System.Windows.Forms.Screen ps = System.Windows.Forms.Screen.PrimaryScreen;
+                ordered.Add(new NativeMonitorInfo {
+                    DeviceName = ps.DeviceName, IsPrimary = true,
+                    Left = ps.Bounds.Left, Top = ps.Bounds.Top, Right = ps.Bounds.Right, Bottom = ps.Bounds.Bottom,
+                    WorkLeft = ps.WorkingArea.Left, WorkTop = ps.WorkingArea.Top, WorkRight = ps.WorkingArea.Right, WorkBottom = ps.WorkingArea.Bottom
+                });
+            }
 
             DockSettingsData cfg = WidgetCommon.LoadDockSettings();
             if (cfg.HideTaskbarCompletely) {
@@ -94,6 +101,18 @@ namespace Win11OptimizerPro {
             } catch {}
         }
 
+        internal static double GetScaleForPoint(int pxX, int pxY) {
+            foreach (NativeDockWindow d in new List<NativeDockWindow>(_docks)) {
+                if (d != null && d.IsVisible && d.TargetMonitor != null) {
+                    NativeMonitorInfo m = d.TargetMonitor;
+                    if (pxX >= m.Left && pxX <= m.Right && pxY >= m.Top && pxY <= m.Bottom) {
+                        return d.CurrentScale;
+                    }
+                }
+            }
+            return 1.0;
+        }
+
         internal static void RefreshWeatherAllDocks(bool force) {
             WidgetCommon.FetchWeatherSharedAsync(force, delegate(WeatherSnapshot snap) {
                 foreach (NativeDockWindow d in new List<NativeDockWindow>(_docks)) {
@@ -135,13 +154,15 @@ namespace Win11OptimizerPro {
     internal sealed class NativeDockWindow {
         private const int HOTKEY_SPOTLIGHT = 9001;
 
-        private System.Windows.Forms.Screen _screen;
+        private NativeMonitorInfo _mon;
         private readonly string _deviceName;
         private readonly bool _isPrimary;
 
         private Window _win;
         private StackPanel _rootStack;
+        private ScaleTransform _rootScale;
         private TranslateTransform _entryTrans;
+        private double _currentScale = 1.0;
         private Border _hoverPill;
         private TextBlock _hoverName;
         private Border _capsule;
@@ -149,6 +170,7 @@ namespace Win11OptimizerPro {
         private Border _sepRunning;
         private StackPanel _runningPanel;
         private StackPanel _trayBarPanel;
+        private Button _btnTrayUp;
         private Button _btnIme;
         private Button _btnNetBat;
         private System.Windows.Shapes.Path _icoNetPath;
@@ -159,8 +181,15 @@ namespace Win11OptimizerPro {
         private Button _btnWeather;
         private TextBlock _txtWeatherTop;
         private TextBlock _txtWeatherBot;
+        private Button _btnSysHud;
+        private TextBlock _txtDockCpu;
+        private TextBlock _txtDockRam;
+        private Window _dockHudFlyout;
         private DateTime _lastWeatherCheckUtc = DateTime.MinValue;
         private Window _dockCalWin;
+        private Window _appBarHostWin;
+        private long _appBarHwnd;
+        private int _reservedBottomPx;
         private Border _hotZone;
 
         private List<DockItemData> _items = new List<DockItemData>();
@@ -171,6 +200,7 @@ namespace Win11OptimizerPro {
         private bool _menuOpen;
         private bool _dialogOpen;
         private bool _isDragging;
+        private volatile bool _trayOverflowActive;
         private DateTime _lastActiveUtc = DateTime.UtcNow;
         private DispatcherTimer _idleTimer;
         private int _tickCount;
@@ -186,13 +216,33 @@ namespace Win11OptimizerPro {
         private string _pendingProcName;
 
         public bool IsVisible { get { return _win != null && _win.IsVisible; } }
-        public System.Windows.Forms.Screen TargetScreen { get { return _screen; } }
+        public NativeMonitorInfo TargetMonitor { get { return _mon; } }
+        public double CurrentScale { get { return _currentScale; } }
         public bool HideTaskbarCompletely { get { return _cfg.HideTaskbarCompletely; } }
 
-        public NativeDockWindow(System.Windows.Forms.Screen screen, bool isPrimary) {
-            _screen = screen ?? System.Windows.Forms.Screen.PrimaryScreen;
-            _deviceName = _screen.DeviceName;
+        public NativeDockWindow(NativeMonitorInfo monitor, bool isPrimary) {
+            _mon = monitor;
+            _deviceName = (monitor != null) ? (monitor.DeviceName ?? "") : "";
             _isPrimary = isPrimary;
+        }
+
+        private void RefreshMonitorInfo() {
+            try {
+                NativeMonitorInfo[] all = SystemToolsHelper.GetAllMonitorsPhysical();
+                if (all != null) {
+                    foreach (NativeMonitorInfo m in all) {
+                        if (m.DeviceName == _deviceName) { _mon = m; return; }
+                    }
+                }
+            } catch {}
+        }
+
+        private System.Drawing.Rectangle GetMonitorBounds() {
+            return new System.Drawing.Rectangle(_mon.Left, _mon.Top, _mon.Width, _mon.Height);
+        }
+
+        private System.Drawing.Rectangle GetMonitorWorkArea() {
+            return new System.Drawing.Rectangle(_mon.WorkLeft, _mon.WorkTop, _mon.WorkWidth, _mon.WorkHeight);
         }
 
         public void Close() {
@@ -211,17 +261,20 @@ namespace Win11OptimizerPro {
         Topmost=""True"" ShowInTaskbar=""False"" ResizeMode=""NoResize"" AllowDrop=""True""
         FontFamily=""Malgun Gothic"">
     <Grid x:Name=""DockOuterGrid"">
-        <StackPanel x:Name=""DockRootStack"" Margin=""14,6,14,8"" Opacity=""1"">
+        <StackPanel x:Name=""DockRootStack"" Margin=""14,6,14,0"" Opacity=""1"">
+            <StackPanel.LayoutTransform>
+                <ScaleTransform x:Name=""DockRootScale"" ScaleX=""1"" ScaleY=""1""/>
+            </StackPanel.LayoutTransform>
             <StackPanel.RenderTransform>
                 <TranslateTransform x:Name=""DockEntryTrans"" Y=""0""/>
             </StackPanel.RenderTransform>
 
-            <Border x:Name=""BdrDockHoverPill"" HorizontalAlignment=""Center"" Margin=""0,0,0,8""
+            <Border x:Name=""BdrDockHoverPill"" HorizontalAlignment=""Center"" Margin=""0,0,0,6""
                     Background=""#E60F172A"" BorderBrush=""#8838BDF8"" BorderThickness=""1"" CornerRadius=""10"" Padding=""10,3"" Opacity=""0"">
                 <TextBlock x:Name=""TxtDockHoverName"" Text="""" Foreground=""#F8FAFC"" FontSize=""11.5"" FontWeight=""Bold""/>
             </Border>
 
-            <Border x:Name=""DockGlassCapsule"" CornerRadius=""20"" Padding=""14,10,14,8"" BorderThickness=""1.3"">
+            <Border x:Name=""DockGlassCapsule"" CornerRadius=""18,18,10,10"" Padding=""14,8,14,6"" BorderThickness=""1.3"">
                 <Border.Background>
                     <LinearGradientBrush StartPoint=""0,0"" EndPoint=""0,1"">
                         <GradientStop Color=""#E81E293B"" Offset=""0.0""/>
@@ -293,6 +346,9 @@ namespace Win11OptimizerPro {
                     <!-- 작업 표시줄 완전 대체 상태 바 (한/영 · 네트워크/배터리 · 알림/트레이 · 대형 미니 시계 · 바탕화면 보기) -->
                     <StackPanel x:Name=""PnlDockTrayBar"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
                         <Border Width=""1.2"" Height=""36"" Background=""#4494A3B8"" Margin=""6,0,6,0"" VerticalAlignment=""Center""/>
+                        <Button x:Name=""BtnDockTrayUp"" Content=""▲"" Width=""26"" Height=""40"" Margin=""0,0,4,0""
+                                Background=""#28334155"" Foreground=""#CBD5E1"" BorderBrush=""#4464748B"" BorderThickness=""1""
+                                FontSize=""10.5"" FontWeight=""Bold"" Cursor=""Hand"" ToolTip=""시스템 트레이(숨겨진 아이콘) 열기""/>
                         <Button x:Name=""BtnDockIme"" Content=""EN"" Width=""30"" Height=""40"" Margin=""0,0,4,0""
                                 Background=""#28334155"" Foreground=""#CBD5E1"" BorderBrush=""#4464748B"" BorderThickness=""1""
                                 FontSize=""11.5"" FontWeight=""Bold"" Cursor=""Hand"" ToolTip=""한/영 입력 상태 (클릭하여 전환)""/>
@@ -312,6 +368,14 @@ namespace Win11OptimizerPro {
                         <Button x:Name=""BtnDockNotif"" Content=""🔔"" Width=""32"" Height=""40"" Margin=""0,0,5,0""
                                 Background=""#28334155"" Foreground=""#FDE68A"" BorderBrush=""#4464748B"" BorderThickness=""1""
                                 FontSize=""14"" Cursor=""Hand"" ToolTip=""클릭: 알림 센터(Win+N) / 우클릭: 시스템 트레이(Win+B)""/>
+                        <Button x:Name=""BtnDockSysHud"" Height=""42"" MinWidth=""68"" Padding=""7,2"" Margin=""0,0,5,0""
+                                Background=""#281E293B"" Foreground=""#F8FAFC"" BorderBrush=""#4438BDF8"" BorderThickness=""1""
+                                Cursor=""Hand"" ToolTip=""클릭: LIVE HUD 제어 센터 열기 / 우클릭: RAM 정리 · 플로팅 HUD"">
+                            <StackPanel VerticalAlignment=""Center"">
+                                <TextBlock x:Name=""TxtDockCpu"" Text=""CPU --%"" Foreground=""#38BDF8"" FontSize=""10.5"" FontWeight=""Bold"" FontFamily=""Consolas"" HorizontalAlignment=""Center""/>
+                                <TextBlock x:Name=""TxtDockRam"" Text=""RAM --%"" Foreground=""#34D399"" FontSize=""10.5"" FontWeight=""Bold"" FontFamily=""Consolas"" HorizontalAlignment=""Center""/>
+                            </StackPanel>
+                        </Button>
                         <Button x:Name=""BtnDockWeather"" Height=""42"" MinWidth=""74"" Padding=""8,2"" Margin=""0,0,5,0""
                                 Background=""#281E293B"" Foreground=""#F8FAFC"" BorderBrush=""#4464748B"" BorderThickness=""1""
                                 Cursor=""Hand"" ToolTip=""클릭: 전국 날씨 지역 설정 / 우클릭: 지금 새로고침"">
@@ -342,6 +406,7 @@ namespace Win11OptimizerPro {
 
             _win = (Window)XamlReader.Parse(xaml);
             _rootStack    = (StackPanel)_win.FindName("DockRootStack");
+            _rootScale    = (ScaleTransform)_win.FindName("DockRootScale");
             _entryTrans   = (TranslateTransform)_win.FindName("DockEntryTrans");
             _hoverPill    = (Border)_win.FindName("BdrDockHoverPill");
             _hoverName    = (TextBlock)_win.FindName("TxtDockHoverName");
@@ -350,6 +415,7 @@ namespace Win11OptimizerPro {
             _sepRunning   = (Border)_win.FindName("SepDockRunning");
             _runningPanel = (StackPanel)_win.FindName("PnlDockRunning");
             _trayBarPanel = (StackPanel)_win.FindName("PnlDockTrayBar");
+            _btnTrayUp    = (Button)_win.FindName("BtnDockTrayUp");
             _btnIme       = (Button)_win.FindName("BtnDockIme");
             _btnNetBat    = (Button)_win.FindName("BtnDockNetBat");
             _icoNetPath   = (System.Windows.Shapes.Path)_win.FindName("IcoDockNetPath");
@@ -360,6 +426,9 @@ namespace Win11OptimizerPro {
             _btnWeather   = (Button)_win.FindName("BtnDockWeather");
             _txtWeatherTop = (TextBlock)_win.FindName("TxtDockWeatherTop");
             _txtWeatherBot = (TextBlock)_win.FindName("TxtDockWeatherBot");
+            _btnSysHud    = (Button)_win.FindName("BtnDockSysHud");
+            _txtDockCpu   = (TextBlock)_win.FindName("TxtDockCpu");
+            _txtDockRam   = (TextBlock)_win.FindName("TxtDockRam");
             _hotZone      = (Border)_win.FindName("BdrDockHotZone");
 
             _items = WidgetCommon.LoadDockItems();
@@ -417,6 +486,8 @@ namespace Win11OptimizerPro {
             _win.SizeChanged += delegate { Recenter(); };
 
             _win.ContentRendered += delegate {
+                ApplyMonitorResolutionScale();
+                UpdateAppBarReservation();
                 Recenter();
                 try {
                     Duration dur = new Duration(TimeSpan.FromMilliseconds(260));
@@ -442,6 +513,8 @@ namespace Win11OptimizerPro {
                 try { if (_previewHoverTimer != null) _previewHoverTimer.Stop(); } catch {}
                 try { if (_previewCloseTimer != null) _previewCloseTimer.Stop(); } catch {}
                 try { if (_dockCalWin != null) _dockCalWin.Close(); } catch {}
+                try { if (_dockHudFlyout != null) _dockHudFlyout.Close(); } catch {}
+                RemoveAppBarReservation();
                 CloseSwitcher();
                 if (_isPrimary) {
                     try {
@@ -493,6 +566,7 @@ namespace Win11OptimizerPro {
             Button btnTm      = (Button)_win.FindName("BtnDockTaskMgr");
             Button btnReb     = (Button)_win.FindName("BtnDockReboot");
             Button btnShut    = (Button)_win.FindName("BtnDockShutdown");
+            Button btnTrayUp  = (Button)_win.FindName("BtnDockTrayUp");
             Button btnNotif   = (Button)_win.FindName("BtnDockNotif");
             Button btnClock   = (Button)_win.FindName("BtnDockClock");
             Button btnDesktop = (Button)_win.FindName("BtnDockDesktop");
@@ -523,11 +597,75 @@ namespace Win11OptimizerPro {
             if (_btnNetBat != null) {
                 _btnNetBat.Click += delegate { SystemToolsHelper.SendWinKeyCombo(0x41); }; // Win+A 빠른 설정
             }
+            Action<bool> setTrayArrow = delegate(bool opened) {
+                if (_btnTrayUp == null || _win == null) return;
+                try {
+                    _win.Dispatcher.BeginInvoke(new Action(delegate {
+                        _btnTrayUp.Content = opened ? "▼" : "▲";
+                        _btnTrayUp.Foreground = WidgetCommon.GetBrush(opened ? "#38BDF8" : "#CBD5E1");
+                        _btnTrayUp.ToolTip = opened ? "시스템 트레이 닫기" : "시스템 트레이(숨겨진 아이콘) 열기";
+                    }));
+                } catch {}
+            };
+            Action toggleTrayOverflow = delegate {
+                if (_trayOverflowActive || SystemToolsHelper.IsTrayOverflowVisible()) {
+                    _trayOverflowActive = false;
+                    setTrayArrow(false);
+                    System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                        SystemToolsHelper.CloseSystemTrayOverflow(_cfg.HideTaskbarCompletely);
+                    });
+                    return;
+                }
+                _trayOverflowActive = true;
+                setTrayArrow(true);
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                    try {
+                        bool tempShown = SystemToolsHelper.OpenSystemTrayOverflow();
+                        System.Threading.Thread.Sleep(450);
+                        for (int wait = 0; wait < 120; wait++) {
+                            if (!_trayOverflowActive || !SystemToolsHelper.IsTrayOverflowVisible()) break;
+                            System.Threading.Thread.Sleep(200);
+                        }
+                        if (tempShown) {
+                            SystemToolsHelper.RestoreTaskbarAlphaAndHide(_cfg.HideTaskbarCompletely);
+                            if (_cfg.HideTaskbarCompletely) {
+                                try { SystemToolsHelper.SetTaskbarCompletelyHidden(true); } catch {}
+                            }
+                        }
+                    } finally {
+                        _trayOverflowActive = false;
+                        setTrayArrow(false);
+                    }
+                });
+            };
+            if (btnTrayUp != null) {
+                btnTrayUp.Click += delegate { toggleTrayOverflow(); };
+            }
             if (btnNotif != null) {
                 btnNotif.Click += delegate { SystemToolsHelper.SendWinKeyCombo(0x4E); }; // Win+N 알림 센터
                 btnNotif.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) {
-                    SystemToolsHelper.SendWinKeyCombo(0x42); // Win+B 시스템 트레이
+                    toggleTrayOverflow();
                     e.Handled = true;
+                };
+            }
+            if (_btnSysHud != null) {
+                _btnSysHud.Click += delegate { ToggleDockHudFlyout(); };
+                _btnSysHud.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) {
+                    ContextMenu cm = new ContextMenu();
+                    cm.Opened += delegate { _menuOpen = true; };
+                    cm.Closed += delegate { _menuOpen = false; _lastActiveUtc = DateTime.UtcNow; };
+                    MenuItem mTrim = new MenuItem { Header = "🧹  RAM 유휴 메모리 즉시 정리" };
+                    mTrim.Click += delegate {
+                        System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                            try { SystemToolsHelper.TrimAllWorkingSets(); } catch {}
+                        });
+                    };
+                    MenuItem mFloat = new MenuItem { Header = NativeHudWindow.IsCurrentVisible ? "📌  독립 플로팅 HUD 닫기" : "📌  독립 플로팅 HUD 떼어내기" };
+                    mFloat.Click += delegate { NativeWidgetHost.ToggleHud(); };
+                    MenuItem mTm = new MenuItem { Header = "📊  작업 관리자 열기" };
+                    mTm.Click += delegate { try { Process.Start("taskmgr.exe"); } catch {} };
+                    cm.Items.Add(mTrim); cm.Items.Add(mFloat); cm.Items.Add(new Separator()); cm.Items.Add(mTm);
+                    cm.PlacementTarget = _btnSysHud; cm.IsOpen = true; e.Handled = true;
                 };
             }
             if (_btnWeather != null) {
@@ -645,6 +783,8 @@ namespace Win11OptimizerPro {
                 _items = new List<DockItemData>(newItems);
                 RenderItems();
                 RefreshRunningDotsAndUnpinned();
+                ApplyMonitorResolutionScale();
+                Recenter();
             }
             if (newCfg != null) {
                 _cfg = newCfg;
@@ -653,6 +793,8 @@ namespace Win11OptimizerPro {
                     _trayBarPanel.Visibility = _cfg.ShowTaskbarTrayBar ? Visibility.Visible : Visibility.Collapsed;
                 }
                 if (!_cfg.AutoHide && _isHidden) ShowDock();
+                ApplyMonitorResolutionScale();
+                UpdateAppBarReservation();
                 Recenter();
             }
         }
@@ -1189,7 +1331,8 @@ namespace Win11OptimizerPro {
                     long destHwnd = new WindowInteropHelper(sw).Handle.ToInt64();
                     SystemToolsHelper.SetWindowRoundedCorners(destHwnd);
                     int[] swRect = SystemToolsHelper.GetWindowPhysicalRect(destHwnd);
-                    System.Drawing.Rectangle area = _cfg.HideTaskbarCompletely ? _screen.Bounds : _screen.WorkingArea;
+                    RefreshMonitorInfo();
+                    System.Drawing.Rectangle area = _cfg.HideTaskbarCompletely ? GetMonitorBounds() : GetMonitorWorkArea();
                     if (swRect != null && swRect.Length == 4) {
                         int swW = swRect[2] - swRect[0];
                         int swH = swRect[3] - swRect[1];
@@ -1452,12 +1595,134 @@ namespace Win11OptimizerPro {
             dlg.ShowDialog();
         }
 
+        private void ApplyMonitorResolutionScale() {
+            if (_rootStack == null || _rootScale == null || _win == null) return;
+            try {
+                RefreshMonitorInfo();
+                double dpiX = 1.0, dpiY = 1.0;
+                try {
+                    PresentationSource ps = PresentationSource.FromVisual(_win);
+                    if (ps != null && ps.CompositionTarget != null) {
+                        dpiX = Math.Max(0.5, ps.CompositionTarget.TransformToDevice.M11);
+                        dpiY = Math.Max(0.5, ps.CompositionTarget.TransformToDevice.M22);
+                    }
+                } catch {}
+
+                double effW = _mon.Width / dpiX;
+                double effH = _mon.Height / dpiY;
+
+                // 각 모니터의 논리 해상도(1080p 기준)에 비례해 자연스럽게 스케일 계산 (0.78x ~ 1.25x)
+                double baseScale = 1.0 + ((effH - 1080.0) / 1080.0) * 0.45;
+                if (baseScale < 0.78) baseScale = 0.78;
+                if (baseScale > 1.25) baseScale = 1.25;
+
+                // 가로 폭이 좁은 모니터(세로 모니터/저해상도)에서는 화면 폭 94% 이내로 자동 축소해 잘림 방지
+                double prevScale = (_rootScale.ScaleX > 0.1) ? _rootScale.ScaleX : 1.0;
+                double unscaledW = (_win.ActualWidth > 50) ? (_win.ActualWidth / prevScale) : 0;
+                double finalScale = baseScale;
+                if (unscaledW > 50 && (unscaledW * finalScale) > (effW * 0.94)) {
+                    finalScale = Math.Max(0.55, (effW * 0.94) / unscaledW);
+                }
+
+                finalScale = Math.Round(finalScale, 3);
+                if (Math.Abs(_currentScale - finalScale) > 0.015) {
+                    _currentScale = finalScale;
+                    _rootScale.ScaleX = finalScale;
+                    _rootScale.ScaleY = finalScale;
+                    _win.UpdateLayout();
+                }
+            } catch {}
+        }
+
+        private void RemoveAppBarReservation() {
+            _reservedBottomPx = 0;
+            if (_appBarHwnd != 0) {
+                try { SystemToolsHelper.UnregisterAppBar(_appBarHwnd); } catch {}
+                _appBarHwnd = 0;
+            }
+            if (_appBarHostWin != null) {
+                try { _appBarHostWin.Close(); } catch {}
+                _appBarHostWin = null;
+            }
+        }
+
+        private void UpdateAppBarReservation() {
+            // 항상 표시(AutoHide == false)일 때만 해당 모니터 하단 작업 영역을 예약해 최대화 창이 앱 독을 침범하지 않도록 보호
+            if (_cfg.AutoHide) {
+                RemoveAppBarReservation();
+                return;
+            }
+            try {
+                RemoveAppBarReservation();
+                RefreshMonitorInfo();
+
+                // PointToScreen으로 독 캡슐(DockGlassCapsule)의 실제 물리 픽셀 높이를 직접 측정해 창 하단과 0px 완전 밀착
+                int reserveH = 0;
+                try {
+                    if (_capsule != null && _capsule.ActualHeight > 20.0) {
+                        Point pTop = _capsule.PointToScreen(new Point(0, 0));
+                        Point pBot = _capsule.PointToScreen(new Point(0, _capsule.ActualHeight));
+                        reserveH = (int)Math.Floor(pBot.Y - pTop.Y) - 1;
+                    }
+                } catch {}
+                if (reserveH < 44) {
+                    double dpiScaleY = 1.0;
+                    try {
+                        PresentationSource ps = PresentationSource.FromVisual(_win);
+                        if (ps != null && ps.CompositionTarget != null) {
+                            dpiScaleY = ps.CompositionTarget.TransformToDevice.M22;
+                        }
+                    } catch {}
+                    reserveH = (int)Math.Round(66.0 * _currentScale * dpiScaleY);
+                }
+
+                Window host = new Window {
+                    Title = "DockAppBarHost",
+                    Width = 1, Height = 1,
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -32000, Top = -32000,
+                    WindowStyle = WindowStyle.None,
+                    AllowsTransparency = true,
+                    Background = Brushes.Transparent,
+                    Opacity = 0.0,
+                    ShowInTaskbar = false,
+                    ShowActivated = false,
+                    IsHitTestVisible = false,
+                    ResizeMode = ResizeMode.NoResize
+                };
+                host.Show();
+                long ah = new WindowInteropHelper(host).Handle.ToInt64();
+                if (ah != 0) {
+                    bool flushBottom = _cfg.HideTaskbarCompletely || SystemToolsHelper.GetTaskbarAutoHide();
+                    int[] rc = SystemToolsHelper.RegisterBottomAppBar(ah, _mon.Left, _mon.Top, _mon.Right, _mon.Bottom, reserveH, flushBottom);
+                    _appBarHostWin = host;
+                    _appBarHwnd = ah;
+                    if (rc != null && rc.Length == 4) {
+                        _reservedBottomPx = rc[3];
+                    }
+                    // ABM_SETPOS 직후 Windows Explorer가 작업 표시줄을 다시 띄우거나 독 창을 위로 밀어내는 현상 방지
+                    if (_cfg.HideTaskbarCompletely && !_trayOverflowActive) {
+                        try { SystemToolsHelper.SetTaskbarCompletelyHidden(true); } catch {}
+                    }
+                    DispatcherTimer snapT = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+                    int snapCount = 0;
+                    snapT.Tick += delegate {
+                        snapCount++;
+                        Recenter();
+                        if (snapCount >= 3) snapT.Stop();
+                    };
+                    snapT.Start();
+                } else {
+                    host.Close();
+                }
+            } catch {}
+        }
+
         private void Recenter() {
             try {
-                foreach (System.Windows.Forms.Screen s in System.Windows.Forms.Screen.AllScreens) {
-                    if (s.DeviceName == _deviceName) { _screen = s; break; }
-                }
-                System.Drawing.Rectangle area = _cfg.HideTaskbarCompletely ? _screen.Bounds : _screen.WorkingArea;
+                RefreshMonitorInfo();
+                System.Drawing.Rectangle b = GetMonitorBounds();
+                System.Drawing.Rectangle area = _cfg.HideTaskbarCompletely ? b : GetMonitorWorkArea();
                 long hwnd = new WindowInteropHelper(_win).Handle.ToInt64();
                 if (hwnd != 0) {
                     int[] wr = SystemToolsHelper.GetWindowPhysicalRect(hwnd);
@@ -1465,7 +1730,12 @@ namespace Win11OptimizerPro {
                         int pw = wr[2] - wr[0];
                         int ph = wr[3] - wr[1];
                         int tx = area.Left + Math.Max(0, (area.Width - pw) / 2);
-                        int ty = Math.Max(area.Top, area.Bottom - ph);
+                        // 작업 표시줄 완전 숨김 또는 자동 숨김일 때는 하단 여백 0px로 모니터 실제 물리 최하단(Bottom)에 밀착
+                        bool flushBottom = _cfg.HideTaskbarCompletely || SystemToolsHelper.GetTaskbarAutoHide();
+                        int anchorBottom = flushBottom
+                            ? b.Bottom
+                            : ((!_cfg.AutoHide && _reservedBottomPx > 0) ? _reservedBottomPx : area.Bottom);
+                        int ty = Math.Max(b.Top, anchorBottom - ph);
                         SystemToolsHelper.MoveWindowPhysical(hwnd, tx, ty);
                         return;
                     }
@@ -1591,7 +1861,8 @@ namespace Win11OptimizerPro {
                 try {
                     long cHwnd = new WindowInteropHelper(cw).Handle.ToInt64();
                     int[] cr = SystemToolsHelper.GetWindowPhysicalRect(cHwnd);
-                    System.Drawing.Rectangle area = _cfg.HideTaskbarCompletely ? _screen.Bounds : _screen.WorkingArea;
+                    RefreshMonitorInfo();
+                    System.Drawing.Rectangle area = _cfg.HideTaskbarCompletely ? GetMonitorBounds() : GetMonitorWorkArea();
                     if (cr != null && cr.Length == 4 && _btnClock != null) {
                         int cwW = cr[2] - cr[0];
                         int cwH = cr[3] - cr[1];
@@ -1696,6 +1967,282 @@ namespace Win11OptimizerPro {
                     }
                 }
             } catch {}
+
+            try {
+                if (_txtDockCpu != null && _txtDockRam != null) {
+                    int cPct, rPct; double uGb, tGb;
+                    WidgetCommon.GetQuickCpuRam(out cPct, out rPct, out uGb, out tGb);
+                    _txtDockCpu.Text = string.Format("CPU {0,2}%", cPct);
+                    _txtDockCpu.Foreground = WidgetCommon.GetBrush(cPct >= 90 ? "#F87171" : (cPct >= 75 ? "#FBBF24" : "#38BDF8"));
+                    _txtDockRam.Text = string.Format("RAM {0,2}%", rPct);
+                    _txtDockRam.Foreground = WidgetCommon.GetBrush(rPct >= 92 ? "#F87171" : (rPct >= 80 ? "#FBBF24" : "#34D399"));
+                    if (_btnSysHud != null) {
+                        _btnSysHud.ToolTip = string.Format("CPU {0}%  |  RAM {1}% ({2:0.1}/{3:0.1}GB)\n클릭: LIVE HUD 제어 센터 열기 / 우클릭: RAM 정리 · 플로팅 HUD",
+                            cPct, rPct, uGb, tGb);
+                    }
+                }
+            } catch {}
+        }
+
+        private void ToggleDockHudFlyout() {
+            if (_dockHudFlyout != null && _dockHudFlyout.IsVisible) {
+                _dockHudFlyout.Close();
+                _dockHudFlyout = null;
+                return;
+            }
+
+            string xaml = @"
+<Window xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation""
+        xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml""
+        Title=""Dock LIVE HUD"" Width=""292"" SizeToContent=""Height""
+        WindowStartupLocation=""Manual"" Left=""-32000"" Top=""-32000""
+        WindowStyle=""None"" AllowsTransparency=""True"" Background=""Transparent""
+        Topmost=""True"" ShowInTaskbar=""False"" ResizeMode=""NoResize""
+        FontFamily=""Malgun Gothic"">
+    <Border CornerRadius=""15"" Background=""#F20F172A"" BorderBrush=""#6638BDF8"" BorderThickness=""1.3"" Padding=""13,10,13,11"">
+        <StackPanel>
+            <Grid Margin=""0,0,0,8"">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width=""*""/>
+                    <ColumnDefinition Width=""Auto""/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column=""0"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
+                    <Ellipse Width=""7"" Height=""7"" Fill=""#34D399"" Margin=""0,0,6,0""/>
+                    <TextBlock Text=""LIVE HUD 제어 센터"" Foreground=""#F8FAFC"" FontSize=""11.5"" FontWeight=""Bold""/>
+                </StackPanel>
+                <StackPanel Grid.Column=""1"" Orientation=""Horizontal"">
+                    <Button x:Name=""BtnFlyDetach"" Content=""📌 플로팅"" Height=""20"" Padding=""7,0"" Margin=""0,0,4,0""
+                            Background=""#330284C7"" Foreground=""#E0F2FE"" BorderBrush=""#5538BDF8"" BorderThickness=""1""
+                            FontSize=""9.5"" FontWeight=""Bold"" Cursor=""Hand"" ToolTip=""바탕화면 독립 플로팅 HUD로 떼어내기""/>
+                    <Button x:Name=""BtnFlyClose"" Content=""✕"" Width=""20"" Height=""20""
+                            Background=""#33EF4444"" Foreground=""#FCA5A5"" BorderBrush=""#44EF4444"" BorderThickness=""1""
+                            FontSize=""10"" FontWeight=""Bold"" Cursor=""Hand""/>
+                </StackPanel>
+            </Grid>
+
+            <Grid Margin=""0,0,0,2"">
+                <TextBlock Text=""CPU"" Foreground=""#94A3B8"" FontSize=""10.5"" FontWeight=""Bold""/>
+                <TextBlock x:Name=""TxtFlyCpu"" Text=""0%"" Foreground=""#38BDF8"" FontSize=""10.5"" FontWeight=""Bold"" HorizontalAlignment=""Right""/>
+            </Grid>
+            <ProgressBar x:Name=""PbFlyCpu"" Height=""5"" Minimum=""0"" Maximum=""100"" Value=""0"" Background=""#334155"" Foreground=""#38BDF8"" BorderThickness=""0"" Margin=""0,0,0,6""/>
+
+            <Grid Margin=""0,0,0,2"">
+                <TextBlock Text=""GPU"" Foreground=""#94A3B8"" FontSize=""10.5"" FontWeight=""Bold""/>
+                <TextBlock x:Name=""TxtFlyGpu"" Text=""감지 중"" Foreground=""#A78BFA"" FontSize=""10.5"" FontWeight=""Bold"" HorizontalAlignment=""Right""/>
+            </Grid>
+            <ProgressBar x:Name=""PbFlyGpu"" Height=""5"" Minimum=""0"" Maximum=""100"" Value=""0"" Background=""#334155"" Foreground=""#A78BFA"" BorderThickness=""0"" Margin=""0,0,0,6""/>
+
+            <Grid Margin=""0,0,0,2"">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width=""Auto""/>
+                    <ColumnDefinition Width=""*""/>
+                    <ColumnDefinition Width=""Auto""/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column=""0"" Text=""RAM"" Foreground=""#94A3B8"" FontSize=""10.5"" FontWeight=""Bold"" VerticalAlignment=""Center""/>
+                <TextBlock x:Name=""TxtFlyRam"" Grid.Column=""1"" Text=""0%"" Foreground=""#34D399"" FontSize=""10.5"" FontWeight=""Bold"" HorizontalAlignment=""Right"" VerticalAlignment=""Center"" Margin=""0,0,5,0""/>
+                <Button x:Name=""BtnFlyTrim"" Grid.Column=""2"" Content=""정리"" Width=""32"" Height=""17""
+                        Background=""#3310B981"" Foreground=""#6EE7B7"" BorderBrush=""#5510B981"" BorderThickness=""1""
+                        FontSize=""9"" FontWeight=""Bold"" Cursor=""Hand""/>
+            </Grid>
+            <ProgressBar x:Name=""PbFlyRam"" Height=""5"" Minimum=""0"" Maximum=""100"" Value=""0"" Background=""#334155"" Foreground=""#34D399"" BorderThickness=""0"" Margin=""0,0,0,6""/>
+
+            <Grid Margin=""0,0,0,2"">
+                <TextBlock Text=""C: 드라이브"" Foreground=""#94A3B8"" FontSize=""10.5"" FontWeight=""Bold""/>
+                <TextBlock x:Name=""TxtFlyDisk"" Text=""-"" Foreground=""#FBBF24"" FontSize=""10.5"" FontWeight=""Bold"" HorizontalAlignment=""Right""/>
+            </Grid>
+            <ProgressBar x:Name=""PbFlyDisk"" Height=""5"" Minimum=""0"" Maximum=""100"" Value=""0"" Background=""#334155"" Foreground=""#FBBF24"" BorderThickness=""0"" Margin=""0,0,0,7""/>
+
+            <Border Background=""#380F172A"" BorderBrush=""#33475569"" BorderThickness=""1"" CornerRadius=""8"" Padding=""8,5"" Margin=""0,0,0,7"">
+                <StackPanel>
+                    <Grid Margin=""0,0,0,3"">
+                        <TextBlock Text=""네트워크"" Foreground=""#94A3B8"" FontSize=""10"" FontWeight=""Bold""/>
+                        <TextBlock x:Name=""TxtFlyNet"" Text=""↓ 0 KB/s  ↑ 0 KB/s"" Foreground=""#38BDF8"" FontSize=""10"" FontWeight=""Bold"" HorizontalAlignment=""Right""/>
+                    </Grid>
+                    <Canvas Height=""24"" Width=""246"" ClipToBounds=""True"">
+                        <Polyline x:Name=""PlFlyNet"" Stroke=""#38BDF8"" StrokeThickness=""1.6"" Points=""0,22 246,22""/>
+                    </Canvas>
+                </StackPanel>
+            </Border>
+
+            <Border Background=""#441E293B"" CornerRadius=""7"" Padding=""8,4"">
+                <TextBlock x:Name=""TxtFlyMeta"" Text=""프로세스: -  |  가동: -"" Foreground=""#CBD5E1"" FontSize=""10"" HorizontalAlignment=""Center""/>
+            </Border>
+        </StackPanel>
+    </Border>
+</Window>";
+
+            Window fw = (Window)XamlReader.Parse(xaml);
+            _dockHudFlyout = fw;
+            _dialogOpen = true;
+
+            Button btnDetach = (Button)fw.FindName("BtnFlyDetach");
+            Button btnClose  = (Button)fw.FindName("BtnFlyClose");
+            Button btnTrim   = (Button)fw.FindName("BtnFlyTrim");
+            TextBlock txtCpu = (TextBlock)fw.FindName("TxtFlyCpu");
+            ProgressBar pbCpu = (ProgressBar)fw.FindName("PbFlyCpu");
+            TextBlock txtGpu = (TextBlock)fw.FindName("TxtFlyGpu");
+            ProgressBar pbGpu = (ProgressBar)fw.FindName("PbFlyGpu");
+            TextBlock txtRam = (TextBlock)fw.FindName("TxtFlyRam");
+            ProgressBar pbRam = (ProgressBar)fw.FindName("PbFlyRam");
+            TextBlock txtDisk = (TextBlock)fw.FindName("TxtFlyDisk");
+            ProgressBar pbDisk = (ProgressBar)fw.FindName("PbFlyDisk");
+            TextBlock txtNet = (TextBlock)fw.FindName("TxtFlyNet");
+            Polyline plNet   = (Polyline)fw.FindName("PlFlyNet");
+            TextBlock txtMeta = (TextBlock)fw.FindName("TxtFlyMeta");
+
+            long prevRx = -1, prevTx = -1;
+            DateTime prevNetUtc = DateTime.MinValue;
+            Queue<double> netHist = new Queue<double>();
+            bool gpuBusy = false;
+            int gpuPct = -1, gpuTemp = -1;
+            string gpuLabel = "감지 중";
+            bool flyClosed = false;
+
+            Action updateFly = delegate {
+                if (flyClosed) return;
+                int cPct, rPct; double uGb, tGb;
+                WidgetCommon.GetQuickCpuRam(out cPct, out rPct, out uGb, out tGb);
+                txtCpu.Text = cPct + "%";
+                pbCpu.Value = cPct;
+                txtRam.Text = string.Format("{0}% ({1:0.0}/{2:0.0}GB)", rPct, uGb, tGb);
+                pbRam.Value = rPct;
+
+                if (!gpuBusy) {
+                    gpuBusy = true;
+                    System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                        try {
+                            ProcessStartInfo psi = new ProcessStartInfo("nvidia-smi", "--query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits");
+                            psi.UseShellExecute = false; psi.RedirectStandardOutput = true; psi.CreateNoWindow = true;
+                            using (Process p = Process.Start(psi)) {
+                                if (p != null) {
+                                    string line = p.StandardOutput.ReadLine();
+                                    p.WaitForExit(1200);
+                                    if (!string.IsNullOrWhiteSpace(line)) {
+                                        string[] parts = line.Split(',');
+                                        int u, t;
+                                        if (parts.Length >= 2 && int.TryParse(parts[0].Trim(), out u) && int.TryParse(parts[1].Trim(), out t)) {
+                                            gpuPct = u; gpuTemp = t;
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+                        } catch { gpuLabel = "내장/미지원"; }
+                        finally { gpuBusy = false; }
+                    });
+                }
+                if (gpuPct >= 0) {
+                    txtGpu.Text = (gpuTemp > 0) ? string.Format("{0}% · {1}°C", gpuPct, gpuTemp) : (gpuPct + "%");
+                    pbGpu.Value = gpuPct;
+                } else {
+                    txtGpu.Text = gpuLabel;
+                    pbGpu.Value = 0;
+                }
+
+                try {
+                    DriveInfo di = new DriveInfo("C");
+                    if (di.IsReady && di.TotalSize > 0) {
+                        double usedPct = ((double)(di.TotalSize - di.AvailableFreeSpace) / di.TotalSize) * 100.0;
+                        double freeGb  = di.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
+                        txtDisk.Text = string.Format("{0:0}% (여유 {1:0.0}GB)", usedPct, freeGb);
+                        pbDisk.Value = usedPct;
+                    }
+                } catch {}
+
+                try {
+                    long rx = 0, tx = 0;
+                    foreach (System.Net.NetworkInformation.NetworkInterface ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()) {
+                        if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                        if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+                        System.Net.NetworkInformation.IPv4InterfaceStatistics st = ni.GetIPv4Statistics();
+                        rx += st.BytesReceived; tx += st.BytesSent;
+                    }
+                    DateTime now = DateTime.UtcNow;
+                    if (prevRx >= 0 && prevNetUtc != DateTime.MinValue) {
+                        double sec = Math.Max(0.2, (now - prevNetUtc).TotalSeconds);
+                        double rxKb = Math.Max(0, (rx - prevRx) / 1024.0 / sec);
+                        double txKb = Math.Max(0, (tx - prevTx) / 1024.0 / sec);
+                        string rStr = (rxKb >= 1024.0) ? string.Format("{0:0.0} MB/s", rxKb / 1024.0) : string.Format("{0:0} KB/s", rxKb);
+                        string tStr = (txKb >= 1024.0) ? string.Format("{0:0.0} MB/s", txKb / 1024.0) : string.Format("{0:0} KB/s", txKb);
+                        txtNet.Text = string.Format("↓ {0}  ↑ {1}", rStr, tStr);
+
+                        netHist.Enqueue(rxKb + txKb);
+                        while (netHist.Count > 24) netHist.Dequeue();
+                        double maxV = 50.0;
+                        foreach (double v in netHist) if (v > maxV) maxV = v;
+                        PointCollection pts = new PointCollection();
+                        int k = 0;
+                        double step = 246.0 / Math.Max(1, netHist.Count - 1);
+                        foreach (double v in netHist) {
+                            double x = (netHist.Count == 1) ? 246.0 : (k * step);
+                            double y = 22.0 - Math.Min(20.0, (v / maxV) * 20.0);
+                            pts.Add(new Point(x, y));
+                            k++;
+                        }
+                        plNet.Points = pts;
+                    }
+                    prevRx = rx; prevTx = tx; prevNetUtc = now;
+                } catch {}
+
+                try {
+                    int pCnt = Process.GetProcesses().Length;
+                    TimeSpan up = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
+                    string upStr = (up.Days >= 1) ? string.Format("{0}일 {1}시간", up.Days, up.Hours) : string.Format("{0}시간 {1}분", up.Hours, up.Minutes);
+                    txtMeta.Text = string.Format("프로세스: {0}개  |  가동: {1}", pCnt, upStr);
+                } catch {}
+            };
+
+            DispatcherTimer flyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+            flyTimer.Tick += delegate { updateFly(); };
+
+            btnDetach.Click += delegate {
+                fw.Close();
+                if (!NativeHudWindow.IsCurrentVisible) NativeWidgetHost.ToggleHud();
+            };
+            btnClose.Click += delegate { fw.Close(); };
+            btnTrim.Click += delegate {
+                btnTrim.IsEnabled = false; btnTrim.Content = "...";
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                    try { SystemToolsHelper.TrimAllWorkingSets(); } catch {}
+                    if (!flyClosed) {
+                        fw.Dispatcher.BeginInvoke(new Action(delegate {
+                            btnTrim.Content = "완료"; btnTrim.IsEnabled = true;
+                            updateFly();
+                        }));
+                    }
+                });
+            };
+
+            fw.ContentRendered += delegate {
+                try {
+                    long fHwnd = new WindowInteropHelper(fw).Handle.ToInt64();
+                    int[] fr = SystemToolsHelper.GetWindowPhysicalRect(fHwnd);
+                    RefreshMonitorInfo();
+                    System.Drawing.Rectangle area = _cfg.HideTaskbarCompletely ? GetMonitorBounds() : GetMonitorWorkArea();
+                    if (fr != null && fr.Length == 4 && _btnSysHud != null) {
+                        int fwW = fr[2] - fr[0];
+                        int fwH = fr[3] - fr[1];
+                        Point ptScr = _btnSysHud.PointToScreen(new Point(_btnSysHud.ActualWidth / 2.0, 0));
+                        int pxL = (int)Math.Round(ptScr.X - fwW / 2.0);
+                        pxL = Math.Max(area.Left + 8, Math.Min(area.Right - fwW - 8, pxL));
+                        int pxT = Math.Max(area.Top + 8, (int)Math.Round(ptScr.Y) - fwH - 12);
+                        SystemToolsHelper.MoveWindowPhysical(fHwnd, pxL, pxT);
+                    }
+                } catch {}
+            };
+            fw.Deactivated += delegate { try { fw.Close(); } catch {} };
+            fw.Closed += delegate {
+                flyClosed = true;
+                try { flyTimer.Stop(); } catch {}
+                if (_dockHudFlyout == fw) _dockHudFlyout = null;
+                _dialogOpen = false;
+                _lastActiveUtc = DateTime.UtcNow;
+            };
+
+            updateFly();
+            flyTimer.Start();
+            fw.Show();
+            fw.Activate();
         }
 
         private void RefreshDockWeather(bool force) {
@@ -1727,6 +2274,13 @@ namespace Win11OptimizerPro {
 
         private void OnIdleTick(object sender, EventArgs e) {
             _tickCount = (_tickCount + 1) % 10;
+            if (_isPrimary && (_tickCount % 5 == 0) && _cfg.HideTaskbarCompletely && !_trayOverflowActive) {
+                try {
+                    if (SystemToolsHelper.IsTaskbarVisible()) {
+                        SystemToolsHelper.SetTaskbarCompletelyHidden(true);
+                    }
+                } catch {}
+            }
             if ((_tickCount % 2 == 0) && !_isHidden) {
                 UpdateTrayBarStatus();
                 if (_cfg.ShowTaskbarTrayBar && (DateTime.UtcNow - _lastWeatherCheckUtc).TotalMinutes >= 15.0) {
@@ -1735,12 +2289,28 @@ namespace Win11OptimizerPro {
             }
             if (_tickCount == 0 && !_isHidden) {
                 RefreshRunningDotsAndUnpinned();
+                // Windows Explorer가 AppBar 영역 밖으로 독을 밀어올린 경우 자동으로 최하단 재밀착
+                try {
+                    long dh = new WindowInteropHelper(_win).Handle.ToInt64();
+                    if (dh != 0) {
+                        int[] dwr = SystemToolsHelper.GetWindowPhysicalRect(dh);
+                        if (dwr != null && dwr.Length == 4) {
+                            bool fb = _cfg.HideTaskbarCompletely || SystemToolsHelper.GetTaskbarAutoHide();
+                            int expectedB = fb ? _mon.Bottom : ((!_cfg.AutoHide && _reservedBottomPx > 0) ? _reservedBottomPx : _mon.WorkBottom);
+                            if (Math.Abs(dwr[3] - expectedB) > 4) {
+                                Recenter();
+                            }
+                        }
+                    }
+                } catch {}
             }
 
             if (!_cfg.AutoHide) return;
 
             System.Drawing.Point cur = System.Windows.Forms.Cursor.Position;
-            System.Drawing.Rectangle area = _cfg.HideTaskbarCompletely ? _screen.Bounds : _screen.WorkingArea;
+            System.Drawing.Rectangle bnd = GetMonitorBounds();
+            System.Drawing.Rectangle wk  = GetMonitorWorkArea();
+            System.Drawing.Rectangle area = _cfg.HideTaskbarCompletely ? bnd : wk;
             long hwnd = new WindowInteropHelper(_win).Handle.ToInt64();
             int[] wr = (hwnd != 0) ? SystemToolsHelper.GetWindowPhysicalRect(hwnd) : null;
             int dLeft = (wr != null && wr.Length == 4) ? wr[0] : area.Left;
@@ -1750,7 +2320,7 @@ namespace Win11OptimizerPro {
 
             if (!_isHidden) {
                 bool inDock = (cur.X >= dLeft - 16 && cur.X <= dRight + 16 &&
-                               cur.Y >= dTop - 18 && cur.Y <= _screen.Bounds.Bottom + 48);
+                               cur.Y >= dTop - 18 && cur.Y <= bnd.Bottom + 48);
                 bool swOpen = (_switcherWin != null && _switcherWin.IsVisible);
                 if (inDock || _menuOpen || swOpen || _dialogOpen || _isDragging) {
                     _lastActiveUtc = DateTime.UtcNow;
@@ -1760,13 +2330,13 @@ namespace Win11OptimizerPro {
             } else {
                 int zoneW = Math.Max(620, dW + 140);
                 double center = area.Left + (area.Width / 2.0);
-                int minX = Math.Max(_screen.Bounds.Left, (int)Math.Floor(center - zoneW / 2.0));
-                int maxX = Math.Min(_screen.Bounds.Right, (int)Math.Ceiling(center + zoneW / 2.0));
+                int minX = Math.Max(bnd.Left, (int)Math.Floor(center - zoneW / 2.0));
+                int maxX = Math.Min(bnd.Right, (int)Math.Ceiling(center + zoneW / 2.0));
                 // 작업 표시줄이 보일 때는 딱 작업 표시줄 높이(WorkingArea.Bottom) 이하, 숨김/자동숨김일 때는 화면 최하단 6px에서만 반응
-                int triggerTopY = (!_cfg.HideTaskbarCompletely && (_screen.Bounds.Bottom - _screen.WorkingArea.Bottom) > 8)
-                    ? _screen.WorkingArea.Bottom
-                    : (_screen.Bounds.Bottom - 6);
-                if (cur.X >= minX && cur.X <= maxX && cur.Y >= triggerTopY && cur.Y <= _screen.Bounds.Bottom + 4) {
+                int triggerTopY = (!_cfg.HideTaskbarCompletely && (bnd.Bottom - wk.Bottom) > 8)
+                    ? wk.Bottom
+                    : (bnd.Bottom - 6);
+                if (cur.X >= minX && cur.X <= maxX && cur.Y >= triggerTopY && cur.Y <= bnd.Bottom + 4) {
                     ShowDock();
                 }
             }
