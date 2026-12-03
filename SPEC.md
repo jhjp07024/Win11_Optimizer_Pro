@@ -19,10 +19,10 @@
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -SkipExe
 
   # 번들링 + 검증 + 단일 실행 파일(Win11_Optimizer_Pro.exe) 빌드
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version "8.3.0.0"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version "8.4.0.0"
   ```
 
-## 2. v8.3 탭 구성 및 전체 기능 명세
+## 2. v8.4 탭 구성 및 전체 기능 명세
 
 ### 공통 UX · 데스크톱 위젯 · 자동 업데이트
 - **간편 모드(기본) ↔ 전문가 모드 전환 (`F2`):** 초보자를 위한 6종 원키 자동화 카드(초기 세팅·일상 정리·게이밍 부스트·포맷 전 올인원 백업·시스템 자가복구·전체 원상복구)와 5개 전문가 탭 즉시 전환

@@ -781,7 +781,20 @@ namespace Win11OptimizerPro {
             icon = "☁️"; desc = "흐림";
         }
 
+        internal static void RefreshCurrentWeatherIfOpen() {
+            if (_current != null && _current._win != null && _current._win.IsVisible) {
+                _current.FetchWeatherAsync(true);
+            }
+        }
+
         private void ShowCityPickerDialog() {
+            ShowCityPickerDialogStatic(delegate {
+                FetchWeatherAsync(true);
+                NativeDockManager.RefreshWeatherAllDocks(true);
+            });
+        }
+
+        internal static void ShowCityPickerDialogStatic(Action onCityChanged) {
             string xaml = @"
 <Window xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation""
         xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml""
@@ -839,7 +852,7 @@ namespace Win11OptimizerPro {
                 b.BorderBrush = WidgetCommon.GetBrush("#334155");
                 b.Click += delegate {
                     WidgetCommon.SaveWeatherConfig(new HudWeatherConfig { Mode = "manual", City = cName, Lat = cLat, Lon = cLon });
-                    FetchWeatherAsync(true);
+                    if (onCityChanged != null) onCityChanged();
                     dlg.Close();
                 };
                 wp.Children.Add(b);
@@ -942,14 +955,14 @@ namespace Win11OptimizerPro {
                 ListBoxItem lbi = lstResults.SelectedItem as ListBoxItem;
                 if (lbi != null && lbi.Tag is HudWeatherConfig) {
                     WidgetCommon.SaveWeatherConfig((HudWeatherConfig)lbi.Tag);
-                    FetchWeatherAsync(true);
+                    if (onCityChanged != null) onCityChanged();
                     dlg.Close();
                 }
             };
 
             btnAuto.Click += delegate {
                 WidgetCommon.SaveWeatherConfig(new HudWeatherConfig { Mode = "auto", City = "" });
-                FetchWeatherAsync(true);
+                if (onCityChanged != null) onCityChanged();
                 dlg.Close();
             };
 

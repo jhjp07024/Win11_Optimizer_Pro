@@ -2,7 +2,7 @@
 
 # >>> MODULE: src/00_Init_And_Win32.ps1
 # ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.3 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.4 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -891,6 +891,47 @@ public class SystemToolsHelper {
         } catch {}
     }
 
+    public static void SendWinKeyCombo(byte vk) {
+        try {
+            const byte VK_LWIN = 0x5B;
+            const uint KEYEVENTF_KEYUP = 0x0002;
+            keybd_event(VK_LWIN, 0, 0, UIntPtr.Zero);
+            if (vk != 0) {
+                keybd_event(vk, 0, 0, UIntPtr.Zero);
+                keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            }
+            keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        } catch {}
+    }
+
+    [DllImport("imm32.dll")]
+    public static extern IntPtr ImmGetDefaultIMEWnd(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    public static bool IsKoreanImeActive() {
+        try {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            IntPtr ime = ImmGetDefaultIMEWnd(fg);
+            if (ime == IntPtr.Zero) return false;
+            // WM_IME_CONTROL (0x0283), IMC_GETOPENSTATUS (0x0005)
+            IntPtr res = SendMessage(ime, 0x0283, new IntPtr(0x0005), IntPtr.Zero);
+            return (res != IntPtr.Zero);
+        } catch {
+            return false;
+        }
+    }
+
+    public static void ToggleKoreanIme() {
+        try {
+            const byte VK_HANGUL = 0x15;
+            keybd_event(VK_HANGUL, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_HANGUL, 0, 2, UIntPtr.Zero);
+        } catch {}
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct SHQUERYRBINFO {
         public int cbSize;
@@ -989,7 +1030,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v8.3.0.0)"
+        Title="Windows 초기 환경 최적화 (v8.4.0.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1571,7 +1612,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v8.3.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v8.4.0.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3735,7 +3776,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "8.3.0.0"
+        $data["AppVersion"]     = "8.4.0.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -4437,7 +4478,7 @@ $window.Add_ContentRendered({
     [SystemToolsHelper]::GetCpuUsagePercent() | Out-Null
     $script:LiveMetricsTimer.Start()
 
-    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v8.3 Pro)"
+    Write-UiLog "프로그램이 관리자 권한으로 준비되었습니다. (v8.4 Pro)"
     Write-UiLog "로그 파일 저장 경로: $LogFilePath"
 
     $MainTabControl.Add_SelectionChanged({
@@ -4879,7 +4920,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "8.3.0.0"
+$script:AppVersion = "8.4.0.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }

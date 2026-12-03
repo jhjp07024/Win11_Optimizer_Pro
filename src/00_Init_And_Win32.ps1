@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.3 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.4 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -885,6 +885,47 @@ public class SystemToolsHelper {
                 keybd_event(vk, 0, 0, UIntPtr.Zero);
                 keybd_event(vk, 0, 2, UIntPtr.Zero); // KEYEVENTF_KEYUP
             }
+        } catch {}
+    }
+
+    public static void SendWinKeyCombo(byte vk) {
+        try {
+            const byte VK_LWIN = 0x5B;
+            const uint KEYEVENTF_KEYUP = 0x0002;
+            keybd_event(VK_LWIN, 0, 0, UIntPtr.Zero);
+            if (vk != 0) {
+                keybd_event(vk, 0, 0, UIntPtr.Zero);
+                keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            }
+            keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        } catch {}
+    }
+
+    [DllImport("imm32.dll")]
+    public static extern IntPtr ImmGetDefaultIMEWnd(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    public static bool IsKoreanImeActive() {
+        try {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            IntPtr ime = ImmGetDefaultIMEWnd(fg);
+            if (ime == IntPtr.Zero) return false;
+            // WM_IME_CONTROL (0x0283), IMC_GETOPENSTATUS (0x0005)
+            IntPtr res = SendMessage(ime, 0x0283, new IntPtr(0x0005), IntPtr.Zero);
+            return (res != IntPtr.Zero);
+        } catch {
+            return false;
+        }
+    }
+
+    public static void ToggleKoreanIme() {
+        try {
+            const byte VK_HANGUL = 0x15;
+            keybd_event(VK_HANGUL, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_HANGUL, 0, 2, UIntPtr.Zero);
         } catch {}
     }
 

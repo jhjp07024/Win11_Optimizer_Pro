@@ -94,6 +94,16 @@ namespace Win11OptimizerPro {
             } catch {}
         }
 
+        internal static void RefreshWeatherAllDocks(bool force) {
+            WidgetCommon.FetchWeatherSharedAsync(force, delegate(WeatherSnapshot snap) {
+                foreach (NativeDockWindow d in new List<NativeDockWindow>(_docks)) {
+                    if (d != null && d.IsVisible) {
+                        d.ApplyWeatherSnapshot(snap);
+                    }
+                }
+            });
+        }
+
         internal static void SyncAllDocks(bool syncItems, bool syncSettings) {
             if (_syncingAll) return;
             _syncingAll = true;
@@ -138,6 +148,19 @@ namespace Win11OptimizerPro {
         private StackPanel _itemsPanel;
         private Border _sepRunning;
         private StackPanel _runningPanel;
+        private StackPanel _trayBarPanel;
+        private Button _btnIme;
+        private Button _btnNetBat;
+        private System.Windows.Shapes.Path _icoNetPath;
+        private TextBlock _txtBatPct;
+        private Button _btnClock;
+        private TextBlock _txtDockTime;
+        private TextBlock _txtDockDate;
+        private Button _btnWeather;
+        private TextBlock _txtWeatherTop;
+        private TextBlock _txtWeatherBot;
+        private DateTime _lastWeatherCheckUtc = DateTime.MinValue;
+        private Window _dockCalWin;
         private Border _hotZone;
 
         private List<DockItemData> _items = new List<DockItemData>();
@@ -212,6 +235,13 @@ namespace Win11OptimizerPro {
                     </LinearGradientBrush>
                 </Border.BorderBrush>
                 <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Bottom"">
+                    <Border x:Name=""SlotDockStart"" Background=""Transparent"" Padding=""0,0,4,0"">
+                        <Button x:Name=""BtnDockStart"" Content=""⊞"" Width=""42"" Height=""42"" Background=""#380284C7"" Foreground=""#38BDF8""
+                                BorderBrush=""#6638BDF8"" BorderThickness=""1"" FontSize=""19"" FontWeight=""Bold"" Cursor=""Hand"" RenderTransformOrigin=""0.5,0.9"">
+                            <Button.RenderTransform><TransformGroup><ScaleTransform x:Name=""ScStart"" ScaleX=""1"" ScaleY=""1""/><TranslateTransform x:Name=""TrStart"" Y=""0""/></TransformGroup></Button.RenderTransform>
+                        </Button>
+                    </Border>
+                    <Border Width=""1.2"" Height=""36"" Background=""#4494A3B8"" Margin=""4,0,6,6"" VerticalAlignment=""Center""/>
                     <StackPanel x:Name=""PnlDockItems"" Orientation=""Horizontal"" VerticalAlignment=""Bottom""/>
                     <Border x:Name=""SepDockRunning"" Width=""1.2"" Height=""36"" Background=""#4494A3B8"" Margin=""6,0,6,6"" VerticalAlignment=""Center"" Visibility=""Collapsed""/>
                     <StackPanel x:Name=""PnlDockRunning"" Orientation=""Horizontal"" VerticalAlignment=""Bottom""/>
@@ -259,6 +289,49 @@ namespace Win11OptimizerPro {
                             <Button.RenderTransform><TransformGroup><ScaleTransform x:Name=""ScShut"" ScaleX=""1"" ScaleY=""1""/><TranslateTransform x:Name=""TrShut"" Y=""0""/></TransformGroup></Button.RenderTransform>
                         </Button>
                     </Border>
+
+                    <!-- 작업 표시줄 완전 대체 상태 바 (한/영 · 네트워크/배터리 · 알림/트레이 · 대형 미니 시계 · 바탕화면 보기) -->
+                    <StackPanel x:Name=""PnlDockTrayBar"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
+                        <Border Width=""1.2"" Height=""36"" Background=""#4494A3B8"" Margin=""6,0,6,0"" VerticalAlignment=""Center""/>
+                        <Button x:Name=""BtnDockIme"" Content=""EN"" Width=""30"" Height=""40"" Margin=""0,0,4,0""
+                                Background=""#28334155"" Foreground=""#CBD5E1"" BorderBrush=""#4464748B"" BorderThickness=""1""
+                                FontSize=""11.5"" FontWeight=""Bold"" Cursor=""Hand"" ToolTip=""한/영 입력 상태 (클릭하여 전환)""/>
+                        <Button x:Name=""BtnDockNetBat"" MinWidth=""38"" Height=""40"" Padding=""7,0"" Margin=""0,0,4,0""
+                                Background=""#28334155"" Foreground=""#E2E8F0"" BorderBrush=""#4464748B"" BorderThickness=""1""
+                                Cursor=""Hand"" ToolTip=""네트워크 상태 · 클릭하여 Windows 빠른 설정(Win+A)"">
+                            <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"" HorizontalAlignment=""Center"">
+                                <Viewbox Width=""18"" Height=""18"" VerticalAlignment=""Center"">
+                                    <Canvas Width=""24"" Height=""24"">
+                                        <Path x:Name=""IcoDockNetPath"" Fill=""#34D399"" Data=""M20,4H4C2.9,4 2,4.9 2,6V15C2,16.1 2.9,17 4,17H10V19H8V21H16V19H14V17H20C21.1,17 22,16.1 22,15V6C22,4.9 21.1,4 20,4M20,15H4V6H20V15Z""/>
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock x:Name=""TxtDockBatPct"" Text="""" Foreground=""#E2E8F0"" FontSize=""10.5"" FontWeight=""Bold""
+                                           VerticalAlignment=""Center"" Margin=""4,0,0,0"" Visibility=""Collapsed""/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name=""BtnDockNotif"" Content=""🔔"" Width=""32"" Height=""40"" Margin=""0,0,5,0""
+                                Background=""#28334155"" Foreground=""#FDE68A"" BorderBrush=""#4464748B"" BorderThickness=""1""
+                                FontSize=""14"" Cursor=""Hand"" ToolTip=""클릭: 알림 센터(Win+N) / 우클릭: 시스템 트레이(Win+B)""/>
+                        <Button x:Name=""BtnDockWeather"" Height=""42"" MinWidth=""74"" Padding=""8,2"" Margin=""0,0,5,0""
+                                Background=""#281E293B"" Foreground=""#F8FAFC"" BorderBrush=""#4464748B"" BorderThickness=""1""
+                                Cursor=""Hand"" ToolTip=""클릭: 전국 날씨 지역 설정 / 우클릭: 지금 새로고침"">
+                            <StackPanel VerticalAlignment=""Center"">
+                                <TextBlock x:Name=""TxtDockWeatherTop"" Text=""⛅ --°"" Foreground=""#FDE047"" FontSize=""12.5"" FontWeight=""Bold"" HorizontalAlignment=""Center""/>
+                                <TextBlock x:Name=""TxtDockWeatherBot"" Text=""날씨 로딩"" Foreground=""#94A3B8"" FontSize=""9.5"" FontWeight=""SemiBold"" HorizontalAlignment=""Center"" MaxWidth=""76"" TextTrimming=""CharacterEllipsis""/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name=""BtnDockClock"" Height=""42"" MinWidth=""82"" Padding=""10,2"" Margin=""0,0,5,0""
+                                Background=""#380F172A"" Foreground=""#F8FAFC"" BorderBrush=""#5538BDF8"" BorderThickness=""1""
+                                Cursor=""Hand"" ToolTip=""클릭하여 미니 달력 열기/닫기"">
+                            <StackPanel VerticalAlignment=""Center"">
+                                <TextBlock x:Name=""TxtDockTime"" Text=""00:00:00"" Foreground=""#F8FAFC"" FontSize=""14.5"" FontWeight=""Bold"" FontFamily=""Consolas"" HorizontalAlignment=""Center""/>
+                                <TextBlock x:Name=""TxtDockDate"" Text=""1월 1일 (월)"" Foreground=""#94A3B8"" FontSize=""10"" FontWeight=""SemiBold"" HorizontalAlignment=""Center""/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name=""BtnDockDesktop"" Width=""9"" Height=""42"" Content=""""
+                                Background=""#4464748B"" BorderBrush=""#6694A3B8"" BorderThickness=""1""
+                                Cursor=""Hand"" ToolTip=""바탕화면 보기 (Win+D)""/>
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </StackPanel>
@@ -276,10 +349,24 @@ namespace Win11OptimizerPro {
             _itemsPanel   = (StackPanel)_win.FindName("PnlDockItems");
             _sepRunning   = (Border)_win.FindName("SepDockRunning");
             _runningPanel = (StackPanel)_win.FindName("PnlDockRunning");
+            _trayBarPanel = (StackPanel)_win.FindName("PnlDockTrayBar");
+            _btnIme       = (Button)_win.FindName("BtnDockIme");
+            _btnNetBat    = (Button)_win.FindName("BtnDockNetBat");
+            _icoNetPath   = (System.Windows.Shapes.Path)_win.FindName("IcoDockNetPath");
+            _txtBatPct    = (TextBlock)_win.FindName("TxtDockBatPct");
+            _btnClock     = (Button)_win.FindName("BtnDockClock");
+            _txtDockTime  = (TextBlock)_win.FindName("TxtDockTime");
+            _txtDockDate  = (TextBlock)_win.FindName("TxtDockDate");
+            _btnWeather   = (Button)_win.FindName("BtnDockWeather");
+            _txtWeatherTop = (TextBlock)_win.FindName("TxtDockWeatherTop");
+            _txtWeatherBot = (TextBlock)_win.FindName("TxtDockWeatherBot");
             _hotZone      = (Border)_win.FindName("BdrDockHotZone");
 
             _items = WidgetCommon.LoadDockItems();
             _cfg   = WidgetCommon.LoadDockSettings();
+            if (_trayBarPanel != null) {
+                _trayBarPanel.Visibility = _cfg.ShowTaskbarTrayBar ? Visibility.Visible : Visibility.Collapsed;
+            }
 
             WireSystemButtons();
             SetupPreviewTimers();
@@ -354,6 +441,7 @@ namespace Win11OptimizerPro {
                 try { if (_idleTimer != null) _idleTimer.Stop(); } catch {}
                 try { if (_previewHoverTimer != null) _previewHoverTimer.Stop(); } catch {}
                 try { if (_previewCloseTimer != null) _previewCloseTimer.Stop(); } catch {}
+                try { if (_dockCalWin != null) _dockCalWin.Close(); } catch {}
                 CloseSwitcher();
                 if (_isPrimary) {
                     try {
@@ -366,6 +454,8 @@ namespace Win11OptimizerPro {
 
             RenderItems();
             RefreshRunningDotsAndUnpinned();
+            UpdateTrayBarStatus();
+            RefreshDockWeather(false);
 
             _idleTimer = new DispatcherTimer();
             _idleTimer.Interval = TimeSpan.FromMilliseconds(200);
@@ -386,6 +476,7 @@ namespace Win11OptimizerPro {
         }
 
         private void WireSystemButtons() {
+            AttachHoverZoom((Border)_win.FindName("SlotDockStart"),    (ScaleTransform)_win.FindName("ScStart"),    (TranslateTransform)_win.FindName("TrStart"),    "Windows 시작 메뉴 (우클릭: 빠른 도구)");
             AttachHoverZoom((Border)_win.FindName("SlotDockSearch"),   (ScaleTransform)_win.FindName("ScSearch"),   (TranslateTransform)_win.FindName("TrSearch"),   "빠른 검색 (Alt+Space)");
             AttachHoverZoom((Border)_win.FindName("SlotDockVolume"),   (ScaleTransform)_win.FindName("ScVolume"),   (TranslateTransform)_win.FindName("TrVolume"),   "볼륨 (휠 조절 · 클릭 음소거)");
             AttachHoverZoom((Border)_win.FindName("SlotDockTrash"),    (ScaleTransform)_win.FindName("ScTrash"),    (TranslateTransform)_win.FindName("TrTrash"),    "휴지통 (우클릭 비우기)");
@@ -394,13 +485,76 @@ namespace Win11OptimizerPro {
             AttachHoverZoom((Border)_win.FindName("SlotDockReboot"),   (ScaleTransform)_win.FindName("ScReboot"),   (TranslateTransform)_win.FindName("TrReboot"),   "PC 재부팅");
             AttachHoverZoom((Border)_win.FindName("SlotDockShutdown"), (ScaleTransform)_win.FindName("ScShut"),     (TranslateTransform)_win.FindName("TrShut"),     "PC 종료");
 
-            Button btnSearch = (Button)_win.FindName("BtnDockSearch");
-            Button btnVol    = (Button)_win.FindName("BtnDockVolume");
-            Button btnTrash  = (Button)_win.FindName("BtnDockTrash");
-            Button btnMain   = (Button)_win.FindName("BtnDockOpenMain");
-            Button btnTm     = (Button)_win.FindName("BtnDockTaskMgr");
-            Button btnReb    = (Button)_win.FindName("BtnDockReboot");
-            Button btnShut   = (Button)_win.FindName("BtnDockShutdown");
+            Button btnStart   = (Button)_win.FindName("BtnDockStart");
+            Button btnSearch  = (Button)_win.FindName("BtnDockSearch");
+            Button btnVol     = (Button)_win.FindName("BtnDockVolume");
+            Button btnTrash   = (Button)_win.FindName("BtnDockTrash");
+            Button btnMain    = (Button)_win.FindName("BtnDockOpenMain");
+            Button btnTm      = (Button)_win.FindName("BtnDockTaskMgr");
+            Button btnReb     = (Button)_win.FindName("BtnDockReboot");
+            Button btnShut    = (Button)_win.FindName("BtnDockShutdown");
+            Button btnNotif   = (Button)_win.FindName("BtnDockNotif");
+            Button btnClock   = (Button)_win.FindName("BtnDockClock");
+            Button btnDesktop = (Button)_win.FindName("BtnDockDesktop");
+
+            if (btnStart != null) {
+                btnStart.Click += delegate { SystemToolsHelper.SendWinKeyCombo(0); };
+                btnStart.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) {
+                    ContextMenu cm = new ContextMenu();
+                    cm.Opened += delegate { _menuOpen = true; };
+                    cm.Closed += delegate { _menuOpen = false; _lastActiveUtc = DateTime.UtcNow; };
+                    MenuItem m1 = new MenuItem { Header = "⚙  Windows 설정" };
+                    m1.Click += delegate { try { Process.Start(new ProcessStartInfo("ms-settings:") { UseShellExecute = true }); } catch {} };
+                    MenuItem m2 = new MenuItem { Header = "📂  파일 탐색기" };
+                    m2.Click += delegate { WidgetCommon.StartAppNormal("explorer.exe"); };
+                    MenuItem m3 = new MenuItem { Header = "💻  터미널 / PowerShell" };
+                    m3.Click += delegate { WidgetCommon.StartAppNormal("powershell.exe"); };
+                    MenuItem m4 = new MenuItem { Header = "🔧  장치 관리자" };
+                    m4.Click += delegate { try { Process.Start(new ProcessStartInfo("devmgmt.msc") { UseShellExecute = true }); } catch {} };
+                    MenuItem m5 = new MenuItem { Header = "▶  실행 (Win+R)" };
+                    m5.Click += delegate { SystemToolsHelper.SendWinKeyCombo(0x52); };
+                    cm.Items.Add(m1); cm.Items.Add(m2); cm.Items.Add(m3); cm.Items.Add(m4); cm.Items.Add(new Separator()); cm.Items.Add(m5);
+                    cm.PlacementTarget = btnStart; cm.IsOpen = true; e.Handled = true;
+                };
+            }
+            if (_btnIme != null) {
+                _btnIme.Click += delegate { SystemToolsHelper.ToggleKoreanIme(); UpdateTrayBarStatus(); };
+            }
+            if (_btnNetBat != null) {
+                _btnNetBat.Click += delegate { SystemToolsHelper.SendWinKeyCombo(0x41); }; // Win+A 빠른 설정
+            }
+            if (btnNotif != null) {
+                btnNotif.Click += delegate { SystemToolsHelper.SendWinKeyCombo(0x4E); }; // Win+N 알림 센터
+                btnNotif.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) {
+                    SystemToolsHelper.SendWinKeyCombo(0x42); // Win+B 시스템 트레이
+                    e.Handled = true;
+                };
+            }
+            if (_btnWeather != null) {
+                _btnWeather.Click += delegate {
+                    _dialogOpen = true;
+                    try {
+                        NativeHudWindow.ShowCityPickerDialogStatic(delegate {
+                            NativeDockManager.RefreshWeatherAllDocks(true);
+                            NativeHudWindow.RefreshCurrentWeatherIfOpen();
+                        });
+                    } finally {
+                        _dialogOpen = false;
+                        _lastActiveUtc = DateTime.UtcNow;
+                    }
+                };
+                _btnWeather.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) {
+                    if (_txtWeatherBot != null) _txtWeatherBot.Text = "새로고침...";
+                    NativeDockManager.RefreshWeatherAllDocks(true);
+                    e.Handled = true;
+                };
+            }
+            if (_btnClock != null) {
+                _btnClock.Click += delegate { ToggleDockCalendar(); };
+            }
+            if (btnDesktop != null) {
+                btnDesktop.Click += delegate { SystemToolsHelper.SendWinKeyCombo(0x44); }; // Win+D 바탕화면 보기
+            }
 
             // Main app icon
             try {
@@ -495,6 +649,9 @@ namespace Win11OptimizerPro {
             if (newCfg != null) {
                 _cfg = newCfg;
                 _lastActiveUtc = DateTime.UtcNow;
+                if (_trayBarPanel != null) {
+                    _trayBarPanel.Visibility = _cfg.ShowTaskbarTrayBar ? Visibility.Visible : Visibility.Collapsed;
+                }
                 if (!_cfg.AutoHide && _isHidden) ShowDock();
                 Recenter();
             }
@@ -703,7 +860,7 @@ namespace Win11OptimizerPro {
                     sr.Dot.Opacity = 0.0;
                 }
 
-                // 진행률 / 다운로드 표시 업데이트 (탐색기 복사·이동, 브라우저 다운로드, 압축/설치 % 진행)
+                // 진행률 / 다운로드 / 메신저 알림 배지 업데이트
                 string pl = (sr.ProcName ?? "").ToLowerInvariant();
                 int pct = -1; bool indet = false; string note = "";
                 bool hasProg = (cnt > 0) && TryExtractWindowProgress(wins, pl, out pct, out indet, out note);
@@ -715,14 +872,37 @@ namespace Win11OptimizerPro {
                         hasProg = true; indet = true; pct = -1; note = ffDlNote;
                     }
                 }
-                sr.StatusNote = hasProg ? note : "";
+                string unreadBadge = "";
+                if (!hasProg && cnt > 0 && wins != null) {
+                    bool isMsgApp = (pl.Contains("kakao") || pl.Contains("discord") || pl.Contains("slack") ||
+                                     pl.Contains("teams") || pl.Contains("telegram") || pl.Contains("line") ||
+                                     pl.Contains("outlook") || pl.Contains("thunderbird"));
+                    if (isMsgApp) {
+                        foreach (DockWindowInfo w in wins) {
+                            if (w == null || string.IsNullOrWhiteSpace(w.Title)) continue;
+                            System.Text.RegularExpressions.Match um = System.Text.RegularExpressions.Regex.Match(w.Title, @"[\(\[](\d{1,3})[\)\]]");
+                            if (um.Success) { unreadBadge = um.Groups[1].Value; break; }
+                            if (w.Title.Contains("•") || w.Title.EndsWith("*")) { unreadBadge = "●"; break; }
+                        }
+                    }
+                }
+                sr.StatusNote = hasProg ? note : (!string.IsNullOrEmpty(unreadBadge) ? ("새 알림 (" + unreadBadge + ")") : "");
                 if (sr.ProgressBar != null) {
                     if (hasProg) {
                         sr.ProgressBar.Visibility = Visibility.Visible;
                         sr.ProgressBar.IsIndeterminate = indet;
                         if (!indet && pct >= 0) sr.ProgressBar.Value = pct;
                         if (sr.ProgressBadge != null) {
+                            sr.ProgressBadge.Background = WidgetCommon.GetBrush("#DD15803D");
                             sr.ProgressBadge.Text = (!indet && pct >= 0) ? (pct + "%") : "⬇";
+                            sr.ProgressBadge.Visibility = Visibility.Visible;
+                        }
+                    } else if (!string.IsNullOrEmpty(unreadBadge)) {
+                        sr.ProgressBar.Visibility = Visibility.Collapsed;
+                        sr.ProgressBar.IsIndeterminate = false;
+                        if (sr.ProgressBadge != null) {
+                            sr.ProgressBadge.Background = WidgetCommon.GetBrush("#EEEF4444");
+                            sr.ProgressBadge.Text = unreadBadge;
                             sr.ProgressBadge.Visibility = Visibility.Visible;
                         }
                     } else {
@@ -1122,6 +1302,14 @@ namespace Win11OptimizerPro {
             };
             cm.Items.Add(miTbFull);
 
+            MenuItem miTrayBar = new MenuItem { Header = _cfg.ShowTaskbarTrayBar ? "✓  작업 표시줄 상태 바 (시계·한/영·네트워크·알림): ON" : "🕒  작업 표시줄 상태 바 (시계·한/영·네트워크·알림): OFF" };
+            miTrayBar.Click += delegate {
+                _cfg.ShowTaskbarTrayBar = !_cfg.ShowTaskbarTrayBar;
+                WidgetCommon.SaveDockSettings(_cfg);
+                NativeDockManager.SyncAllDocks(false, true);
+            };
+            cm.Items.Add(miTrayBar);
+
             bool autoStart = WidgetCommon.TestAutoTaskScheduled("Win11_Optimizer_AutoDock");
             MenuItem miAuto = new MenuItem { Header = autoStart ? "✓  시작 시 앱 독 자동실행: ON (클릭하여 해제)" : "🚀  시작 시 앱 독 자동실행: OFF (클릭하여 등록)" };
             miAuto.Click += delegate {
@@ -1309,8 +1497,242 @@ namespace Win11OptimizerPro {
             _entryTrans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(88.0, dur) { EasingFunction = ease });
         }
 
+        private void ToggleDockCalendar() {
+            if (_dockCalWin != null && _dockCalWin.IsVisible) {
+                _dockCalWin.Close();
+                _dockCalWin = null;
+                return;
+            }
+
+            DateTime viewMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+            string xaml = @"
+<Window xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation""
+        xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml""
+        Title=""Dock Calendar"" Width=""272"" SizeToContent=""Height""
+        WindowStartupLocation=""Manual"" Left=""-32000"" Top=""-32000""
+        WindowStyle=""None"" AllowsTransparency=""True"" Background=""Transparent""
+        Topmost=""True"" ShowInTaskbar=""False"" ResizeMode=""NoResize""
+        FontFamily=""Malgun Gothic"">
+    <Border CornerRadius=""14"" Background=""#F20F172A"" BorderBrush=""#6638BDF8"" BorderThickness=""1.3"" Padding=""12,10"">
+        <StackPanel>
+            <Grid Margin=""0,0,0,8"">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width=""Auto""/>
+                    <ColumnDefinition Width=""*""/>
+                    <ColumnDefinition Width=""Auto""/>
+                    <ColumnDefinition Width=""Auto""/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name=""BtnCalPrev"" Grid.Column=""0"" Content=""◀"" Width=""24"" Height=""22"" Background=""#33475569"" Foreground=""White"" BorderThickness=""0"" Cursor=""Hand""/>
+                <TextBlock x:Name=""TxtCalMonth"" Grid.Column=""1"" Text="""" Foreground=""#F8FAFC"" FontSize=""13"" FontWeight=""Bold"" HorizontalAlignment=""Center"" VerticalAlignment=""Center""/>
+                <Button x:Name=""BtnCalToday"" Grid.Column=""2"" Content=""오늘"" Padding=""6,0"" Height=""22"" Margin=""0,0,4,0"" Background=""#3338BDF8"" Foreground=""#E0F2FE"" BorderThickness=""0"" FontSize=""10.5"" Cursor=""Hand""/>
+                <Button x:Name=""BtnCalNext"" Grid.Column=""3"" Content=""▶"" Width=""24"" Height=""22"" Background=""#33475569"" Foreground=""White"" BorderThickness=""0"" Cursor=""Hand""/>
+            </Grid>
+            <UniformGrid x:Name=""UgCalDays"" Columns=""7""/>
+            <Border BorderBrush=""#33475569"" BorderThickness=""0,1,0,0"" Margin=""0,8,0,0"" Padding=""0,6,0,0"">
+                <TextBlock x:Name=""TxtCalFooter"" Text="""" Foreground=""#94A3B8"" FontSize=""10.5"" HorizontalAlignment=""Center""/>
+            </Border>
+        </StackPanel>
+    </Border>
+</Window>";
+
+            Window cw = (Window)XamlReader.Parse(xaml);
+            _dockCalWin = cw;
+            _dialogOpen = true;
+
+            TextBlock txtMonth = (TextBlock)cw.FindName("TxtCalMonth");
+            TextBlock txtFooter = (TextBlock)cw.FindName("TxtCalFooter");
+            System.Windows.Controls.Primitives.UniformGrid ug = (System.Windows.Controls.Primitives.UniformGrid)cw.FindName("UgCalDays");
+            Button btnPrev = (Button)cw.FindName("BtnCalPrev");
+            Button btnNext = (Button)cw.FindName("BtnCalNext");
+            Button btnToday = (Button)cw.FindName("BtnCalToday");
+
+            Action renderCal = delegate {
+                txtMonth.Text = string.Format("{0:yyyy}년 {0:M}월", viewMonth);
+                ug.Children.Clear();
+                string[] hdrs = new string[] { "일", "월", "화", "수", "목", "금", "토" };
+                for (int i = 0; i < 7; i++) {
+                    TextBlock h = new TextBlock {
+                        Text = hdrs[i], FontSize = 10.5, FontWeight = FontWeights.Bold,
+                        HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 5),
+                        Foreground = WidgetCommon.GetBrush(i == 0 ? "#F87171" : (i == 6 ? "#60A5FA" : "#94A3B8"))
+                    };
+                    ug.Children.Add(h);
+                }
+                int startDow = (int)viewMonth.DayOfWeek;
+                int daysInMonth = DateTime.DaysInMonth(viewMonth.Year, viewMonth.Month);
+                for (int i = 0; i < startDow; i++) ug.Children.Add(new Border());
+                DateTime today = DateTime.Today;
+                for (int d = 1; d <= daysInMonth; d++) {
+                    DateTime dt = new DateTime(viewMonth.Year, viewMonth.Month, d);
+                    bool isToday = (dt == today);
+                    Border cell = new Border {
+                        CornerRadius = new CornerRadius(6), Margin = new Thickness(1), Padding = new Thickness(0, 4, 0, 4),
+                        Background = WidgetCommon.GetBrush(isToday ? "#0284C7" : "#00000000"),
+                        Child = new TextBlock {
+                            Text = d.ToString(), FontSize = 11.5, FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            Foreground = WidgetCommon.GetBrush(isToday ? "#FFFFFF" : (dt.DayOfWeek == DayOfWeek.Sunday ? "#FCA5A5" : (dt.DayOfWeek == DayOfWeek.Saturday ? "#93C5FD" : "#E2E8F0")))
+                        }
+                    };
+                    ug.Children.Add(cell);
+                }
+                if (txtFooter != null) {
+                    System.Globalization.Calendar cal = System.Globalization.CultureInfo.InvariantCulture.Calendar;
+                    int weekNum = cal.GetWeekOfYear(today, System.Globalization.CalendarWeekRule.FirstDay, DayOfWeek.Sunday);
+                    txtFooter.Text = string.Format("오늘: {0:yyyy-MM-dd}  ·  {1}주차 ({2}일째)", today, weekNum, today.DayOfYear);
+                }
+            };
+
+            btnPrev.Click += delegate { viewMonth = viewMonth.AddMonths(-1); renderCal(); };
+            btnNext.Click += delegate { viewMonth = viewMonth.AddMonths(1); renderCal(); };
+            btnToday.Click += delegate { viewMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1); renderCal(); };
+
+            cw.ContentRendered += delegate {
+                try {
+                    long cHwnd = new WindowInteropHelper(cw).Handle.ToInt64();
+                    int[] cr = SystemToolsHelper.GetWindowPhysicalRect(cHwnd);
+                    System.Drawing.Rectangle area = _cfg.HideTaskbarCompletely ? _screen.Bounds : _screen.WorkingArea;
+                    if (cr != null && cr.Length == 4 && _btnClock != null) {
+                        int cwW = cr[2] - cr[0];
+                        int cwH = cr[3] - cr[1];
+                        Point ptScr = _btnClock.PointToScreen(new Point(_btnClock.ActualWidth / 2.0, 0));
+                        int pxL = (int)Math.Round(ptScr.X - cwW / 2.0);
+                        pxL = Math.Max(area.Left + 8, Math.Min(area.Right - cwW - 8, pxL));
+                        int pxT = Math.Max(area.Top + 8, (int)Math.Round(ptScr.Y) - cwH - 12);
+                        SystemToolsHelper.MoveWindowPhysical(cHwnd, pxL, pxT);
+                    }
+                } catch {}
+            };
+            cw.Deactivated += delegate { try { cw.Close(); } catch {} };
+            cw.Closed += delegate {
+                if (_dockCalWin == cw) _dockCalWin = null;
+                _dialogOpen = false;
+                _lastActiveUtc = DateTime.UtcNow;
+            };
+
+            renderCal();
+            cw.Show();
+            cw.Activate();
+        }
+
+        private static string GetActiveNetworkMode() {
+            // 반환: "wifi" | "wired" | "none"
+            try {
+                if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()) return "none";
+                bool hasWifi = false;
+                bool hasWired = false;
+                foreach (System.Net.NetworkInformation.NetworkInterface ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()) {
+                    if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback ||
+                        ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                    string desc = (ni.Description ?? "").ToLowerInvariant();
+                    if (desc.Contains("virtual") || desc.Contains("vmware") || desc.Contains("hyper-v") ||
+                        desc.Contains("vbox") || desc.Contains("wsl") || desc.Contains("bluetooth") || desc.Contains("tap-")) continue;
+
+                    System.Net.NetworkInformation.IPInterfaceProperties ipProps = ni.GetIPProperties();
+                    if (ipProps == null || ipProps.GatewayAddresses == null || ipProps.GatewayAddresses.Count == 0) continue;
+
+                    if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211) {
+                        hasWifi = true;
+                    } else if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Ethernet ||
+                               ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.GigabitEthernet ||
+                               ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.FastEthernetT) {
+                        hasWired = true;
+                    }
+                }
+                if (hasWired) return "wired";
+                if (hasWifi) return "wifi";
+                return "wired";
+            } catch {
+                return "none";
+            }
+        }
+
+        private void UpdateTrayBarStatus() {
+            if (!_cfg.ShowTaskbarTrayBar) return;
+            try {
+                DateTime now = DateTime.Now;
+                string[] days = new string[] { "일", "월", "화", "수", "목", "금", "토" };
+                if (_txtDockTime != null) _txtDockTime.Text = now.ToString("HH:mm:ss");
+                if (_txtDockDate != null) _txtDockDate.Text = string.Format("{0}월 {1}일 ({2})", now.Month, now.Day, days[(int)now.DayOfWeek]);
+            } catch {}
+            try {
+                if (_btnIme != null) {
+                    bool isKo = SystemToolsHelper.IsKoreanImeActive();
+                    _btnIme.Content = isKo ? "한" : "EN";
+                    _btnIme.Foreground = WidgetCommon.GetBrush(isKo ? "#38BDF8" : "#CBD5E1");
+                }
+            } catch {}
+            try {
+                if (_icoNetPath != null && _btnNetBat != null) {
+                    string mode = GetActiveNetworkMode();
+                    if (mode == "wifi") {
+                        // 무선 Wi-Fi 신호 파형 아이콘
+                        _icoNetPath.Data = Geometry.Parse("M12,18C11.17,18 10.5,18.67 10.5,19.5C10.5,20.33 11.17,21 12,21C12.83,21 13.5,20.33 13.5,19.5C13.5,18.67 12.83,18 12,18M12,14C9.79,14 7.79,14.9 6.34,16.34L7.76,17.76C8.84,16.67 10.34,16 12,16C13.66,16 15.16,16.67 16.24,17.76L17.66,16.34C16.21,14.9 14.21,14 12,14M12,10C8.69,10 5.69,11.34 3.51,13.51L4.93,14.93C6.74,13.12 9.24,12 12,12C14.76,12 17.26,13.12 19.07,14.93L20.49,13.51C18.31,11.34 15.31,10 12,10M12,6C7.58,6 3.58,7.79 0.69,10.69L2.1,12.1C4.64,9.56 8.14,8 12,8C15.86,8 19.36,9.56 21.9,12.1L23.31,10.69C20.42,7.79 16.42,6 12,6Z");
+                        _icoNetPath.Fill = WidgetCommon.GetBrush("#38BDF8");
+                        _btnNetBat.ToolTip = "무선 인터넷 연결됨 (Wi-Fi) · 클릭하여 빠른 설정(Win+A)";
+                    } else if (mode == "wired") {
+                        // 유선 이더넷 모니터 + LAN 포트 아이콘
+                        _icoNetPath.Data = Geometry.Parse("M20,3H4C2.89,3 2,3.89 2,5V15C2,16.1 2.89,17 4,17H11V19H7V21H17V19H13V17H20C21.1,17 22,16.1 22,15V5C22,3.89 21.1,3 20,3M20,15H4V5H20V15Z");
+                        _icoNetPath.Fill = WidgetCommon.GetBrush("#34D399");
+                        _btnNetBat.ToolTip = "유선 인터넷 연결됨 (이더넷 LAN) · 클릭하여 빠른 설정(Win+A)";
+                    } else {
+                        // 인터넷 연결 끊김 아이콘
+                        _icoNetPath.Data = Geometry.Parse("M12,2C6.48,2 2,6.48 2,12C2,17.52 6.48,22 12,22C17.52,22 22,17.52 22,12C22,6.48 17.52,2 12,2M13,17H11V15H13V17M13,13H11V7H13V13Z");
+                        _icoNetPath.Fill = WidgetCommon.GetBrush("#F87171");
+                        _btnNetBat.ToolTip = "인터넷 연결 끊김 · 클릭하여 네트워크 설정(Win+A)";
+                    }
+
+                    if (_txtBatPct != null) {
+                        System.Windows.Forms.PowerStatus ps = System.Windows.Forms.SystemInformation.PowerStatus;
+                        if (ps.BatteryChargeStatus != System.Windows.Forms.BatteryChargeStatus.NoSystemBattery && ps.BatteryLifePercent <= 1.0f) {
+                            int bp = (int)Math.Round(ps.BatteryLifePercent * 100);
+                            string batIco = (ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online) ? "⚡" : "🔋";
+                            _txtBatPct.Text = string.Format("{0}{1}%", batIco, bp);
+                            _txtBatPct.Visibility = Visibility.Visible;
+                        } else {
+                            _txtBatPct.Visibility = Visibility.Collapsed;
+                        }
+                    }
+                }
+            } catch {}
+        }
+
+        private void RefreshDockWeather(bool force) {
+            _lastWeatherCheckUtc = DateTime.UtcNow;
+            WidgetCommon.FetchWeatherSharedAsync(force, delegate(WeatherSnapshot snap) {
+                ApplyWeatherSnapshot(snap);
+            });
+        }
+
+        internal void ApplyWeatherSnapshot(WeatherSnapshot snap) {
+            if (_win == null || !_win.IsVisible) return;
+            try {
+                _win.Dispatcher.BeginInvoke(new Action(delegate {
+                    if (_txtWeatherTop == null || _txtWeatherBot == null) return;
+                    if (snap != null && snap.Valid) {
+                        _txtWeatherTop.Text = string.Format("{0} {1:0.0}°", snap.Icon, snap.Temp);
+                        _txtWeatherBot.Text = string.Format("{0} · {1}", snap.City, snap.Desc);
+                        if (_btnWeather != null) {
+                            _btnWeather.ToolTip = string.Format("{0} {1:0.0}°C ({2}) · 습도 {3}% · 바람 {4:0.0} km/h\n클릭: 전국 날씨 지역 설정 / 우클릭: 지금 새로고침",
+                                snap.City, snap.Temp, snap.Desc, snap.Humidity, snap.Wind);
+                        }
+                    } else {
+                        _txtWeatherTop.Text = "⛅ --°";
+                        _txtWeatherBot.Text = "날씨 확인";
+                    }
+                }));
+            } catch {}
+        }
+
         private void OnIdleTick(object sender, EventArgs e) {
             _tickCount = (_tickCount + 1) % 10;
+            if ((_tickCount % 2 == 0) && !_isHidden) {
+                UpdateTrayBarStatus();
+                if (_cfg.ShowTaskbarTrayBar && (DateTime.UtcNow - _lastWeatherCheckUtc).TotalMinutes >= 15.0) {
+                    RefreshDockWeather(false);
+                }
+            }
             if (_tickCount == 0 && !_isHidden) {
                 RefreshRunningDotsAndUnpinned();
             }

@@ -10,10 +10,10 @@
     .\build.ps1                 # 번들링 + 검증 + 네이티브 C# EXE & 포터블 ZIP 빌드
     .\build.ps1 -SkipExe        # 번들링 + 검증만 수행
     .\build.ps1 -PortableOnly   # 번들링 + 검증 + 포터블 ZIP만 생성
-    .\build.ps1 -Version 8.3.0.0
+    .\build.ps1 -Version 8.4.0.0
 #>
 param(
-    [string]$Version = "8.3.0.0",
+    [string]$Version = "8.4.0.0",
     [switch]$SkipExe,
     [switch]$PortableOnly,
     [switch]$PublishRelease,

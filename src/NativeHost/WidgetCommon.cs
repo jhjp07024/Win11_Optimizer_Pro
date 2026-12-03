@@ -25,11 +25,13 @@ namespace Win11OptimizerPro {
         public bool AutoHide { get; set; }
         public double AutoHideDelaySec { get; set; }
         public bool HideTaskbarCompletely { get; set; }
+        public bool ShowTaskbarTrayBar { get; set; }
 
         public DockSettingsData() {
             AutoHide = true;
             AutoHideDelaySec = 1.5;
             HideTaskbarCompletely = false;
+            ShowTaskbarTrayBar = true;
         }
     }
 
@@ -50,6 +52,17 @@ namespace Win11OptimizerPro {
         public double Lat { get; set; }
         public double Lon { get; set; }
         public HudWeatherConfig() { Mode = "auto"; City = ""; }
+    }
+
+    public class WeatherSnapshot {
+        public string Icon { get; set; }
+        public string City { get; set; }
+        public double Temp { get; set; }
+        public string Desc { get; set; }
+        public int Humidity { get; set; }
+        public double Wind { get; set; }
+        public bool Valid { get; set; }
+        public DateTime FetchedUtc { get; set; }
     }
 
     internal static class WidgetCommon {
@@ -312,6 +325,83 @@ namespace Win11OptimizerPro {
 
         public static void SaveWeatherConfig(HudWeatherConfig cfg) {
             SaveJson(Path.Combine(ScriptDir, "hud_weather.json"), cfg);
+            _cachedWeather = null;
+        }
+
+        private static WeatherSnapshot _cachedWeather;
+        private static readonly object _weatherLock = new object();
+
+        public static void DecodeWmoCode(int code, out string icon, out string desc) {
+            if (code == 0) { icon = "☀️"; desc = "맑음"; return; }
+            if (code <= 3) { icon = "⛅"; desc = "구름 조금"; return; }
+            if (code == 45 || code == 48) { icon = "🌫️"; desc = "안개"; return; }
+            if (code >= 51 && code <= 67) { icon = "🌧️"; desc = "비"; return; }
+            if (code >= 71 && code <= 77) { icon = "❄️"; desc = "눈"; return; }
+            if (code >= 80 && code <= 82) { icon = "🌦️"; desc = "소나기"; return; }
+            if (code >= 95) { icon = "⛈️"; desc = "뇌우"; return; }
+            icon = "☁️"; desc = "흐림";
+        }
+
+        public static void FetchWeatherSharedAsync(bool force, Action<WeatherSnapshot> callback) {
+            if (!force && _cachedWeather != null && _cachedWeather.Valid &&
+                (DateTime.UtcNow - _cachedWeather.FetchedUtc).TotalMinutes < 15.0) {
+                if (callback != null) callback(_cachedWeather);
+                return;
+            }
+            HudWeatherConfig wcfg = LoadWeatherConfig();
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                WeatherSnapshot snap = new WeatherSnapshot { Valid = false, Icon = "⛅", City = wcfg.City ?? "", Desc = "" };
+                try {
+                    System.Net.ServicePointManager.SecurityProtocol =
+                        System.Net.SecurityProtocolType.Tls12 | System.Net.SecurityProtocolType.Tls11 | System.Net.SecurityProtocolType.Tls;
+                    string city = wcfg.City;
+                    double lat = wcfg.Lat;
+                    double lon = wcfg.Lon;
+
+                    using (System.Net.WebClient wc = new System.Net.WebClient()) {
+                        wc.Encoding = Encoding.UTF8;
+                        wc.Headers.Add("User-Agent", "Win11_Optimizer_Pro/8.4");
+                        JavaScriptSerializer js = new JavaScriptSerializer();
+
+                        if (!string.Equals(wcfg.Mode, "manual", StringComparison.OrdinalIgnoreCase) || (lat == 0 && lon == 0)) {
+                            try {
+                                string ipJson = wc.DownloadString("http://ip-api.com/json/?lang=ko");
+                                Dictionary<string, object> ipObj = js.Deserialize<Dictionary<string, object>>(ipJson);
+                                if (ipObj != null && ipObj.ContainsKey("lat") && ipObj.ContainsKey("lon")) {
+                                    lat = Convert.ToDouble(ipObj["lat"], System.Globalization.CultureInfo.InvariantCulture);
+                                    lon = Convert.ToDouble(ipObj["lon"], System.Globalization.CultureInfo.InvariantCulture);
+                                    city = ipObj.ContainsKey("city") ? Convert.ToString(ipObj["city"]) : "현재 위치";
+                                }
+                            } catch {
+                                lat = 37.5665; lon = 126.9780; city = "서울";
+                            }
+                        }
+
+                        string url = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                            "https://api.open-meteo.com/v1/forecast?latitude={0:0.####}&longitude={1:0.####}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&timezone=auto",
+                            lat, lon);
+                        string raw = wc.DownloadString(url);
+                        Dictionary<string, object> root = js.Deserialize<Dictionary<string, object>>(raw);
+                        if (root != null && root.ContainsKey("current")) {
+                            Dictionary<string, object> cur = root["current"] as Dictionary<string, object>;
+                            if (cur != null) {
+                                string ico, desc;
+                                DecodeWmoCode(Convert.ToInt32(cur["weather_code"]), out ico, out desc);
+                                snap.Icon = ico;
+                                snap.City = string.IsNullOrWhiteSpace(city) ? "현재 위치" : city;
+                                snap.Temp = Convert.ToDouble(cur["temperature_2m"], System.Globalization.CultureInfo.InvariantCulture);
+                                snap.Desc = desc;
+                                snap.Humidity = Convert.ToInt32(cur["relative_humidity_2m"]);
+                                snap.Wind = Convert.ToDouble(cur["wind_speed_10m"], System.Globalization.CultureInfo.InvariantCulture);
+                                snap.Valid = true;
+                                snap.FetchedUtc = DateTime.UtcNow;
+                                lock (_weatherLock) { _cachedWeather = snap; }
+                            }
+                        }
+                    }
+                } catch {}
+                if (callback != null) callback(snap);
+            });
         }
     }
 
