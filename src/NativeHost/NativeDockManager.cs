@@ -1264,60 +1264,145 @@ namespace Win11OptimizerPro {
             }
             rootSw.Children.Add(topHdr);
 
-            StackPanel cards = new StackPanel { Orientation = Orientation.Horizontal };
+            RefreshMonitorInfo();
             List<KeyValuePair<Border, long>> thumbSlots = new List<KeyValuePair<Border, long>>();
 
-            int maxCards = Math.Min(5, wins.Length);
-            for (int i = 0; i < maxCards; i++) {
-                DockWindowInfo wi = wins[i];
-                Border card = new Border {
-                    Width = 200, Background = WidgetCommon.GetBrush("#1E293B"),
-                    BorderBrush = WidgetCommon.GetBrush("#334155"), BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(10), Margin = new Thickness(4), Padding = new Thickness(6),
-                    Cursor = Cursors.Hand
-                };
-                StackPanel sp = new StackPanel();
-                Grid hdr = new Grid { Margin = new Thickness(0, 0, 0, 5) };
-                hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            if (wins.Length > 10) {
+                // 11개 이상일 때는 화면을 가리지 않도록 깔끔한 스크롤 목록(List) 모드로 전체 창 표시
+                ImageSource listIco = (item != null && !string.IsNullOrWhiteSpace(item.Path))
+                    ? WidgetCommon.GetWpfIconFromPath(item.Path) : null;
+                StackPanel listPanel = new StackPanel { Width = 340 };
+                for (int i = 0; i < wins.Length; i++) {
+                    DockWindowInfo wi = wins[i];
+                    long hwndTarget = wi.Hwnd;
+                    Border row = new Border {
+                        Background = WidgetCommon.GetBrush("#1E293B"),
+                        BorderBrush = WidgetCommon.GetBrush("#334155"),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(7),
+                        Margin = new Thickness(0, 0, 0, 4),
+                        Padding = new Thickness(8, 6, 6, 6),
+                        Cursor = Cursors.Hand
+                    };
+                    Grid rg = new Grid();
+                    rg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    rg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    rg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                TextBlock tb = new TextBlock {
-                    Text = string.IsNullOrWhiteSpace(wi.Title) ? procName : wi.Title,
-                    Foreground = WidgetCommon.GetBrush("#F1F5F9"), FontSize = 11, FontWeight = FontWeights.SemiBold,
-                    TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
-                };
-                Button btnX = new Button {
-                    Content = "✕", Width = 20, Height = 18, FontSize = 9.5,
-                    Background = WidgetCommon.GetBrush("#44EF4444"), Foreground = WidgetCommon.GetBrush("#FCA5A5"),
-                    BorderThickness = new Thickness(0), Cursor = Cursors.Hand
-                };
-                Grid.SetColumn(tb, 0); Grid.SetColumn(btnX, 1);
-                hdr.Children.Add(tb); hdr.Children.Add(btnX);
+                    if (listIco != null) {
+                        Image im = new Image { Source = listIco, Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                        Grid.SetColumn(im, 0);
+                        rg.Children.Add(im);
+                    } else {
+                        TextBlock idxTb = new TextBlock {
+                            Text = (i + 1).ToString() + ".", Foreground = WidgetCommon.GetBrush("#38BDF8"),
+                            FontSize = 11, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center
+                        };
+                        Grid.SetColumn(idxTb, 0);
+                        rg.Children.Add(idxTb);
+                    }
 
-                Border thumbBox = new Border {
-                    Width = 186, Height = 108, Background = WidgetCommon.GetBrush("#0B1120"),
-                    CornerRadius = new CornerRadius(6)
-                };
-                sp.Children.Add(hdr);
-                sp.Children.Add(thumbBox);
-                card.Child = sp;
+                    TextBlock titleTb = new TextBlock {
+                        Text = string.IsNullOrWhiteSpace(wi.Title) ? procName : wi.Title,
+                        Foreground = WidgetCommon.GetBrush("#F1F5F9"), FontSize = 11.5, FontWeight = FontWeights.SemiBold,
+                        TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0)
+                    };
+                    Grid.SetColumn(titleTb, 1);
+                    rg.Children.Add(titleTb);
 
-                long hwndTarget = wi.Hwnd;
-                card.MouseLeftButtonUp += delegate {
-                    CloseSwitcher();
-                    SystemToolsHelper.ActivateWindow(hwndTarget);
-                };
-                btnX.Click += delegate(object s, RoutedEventArgs e) {
-                    e.Handled = true;
-                    SystemToolsHelper.CloseWindowGracefully(hwndTarget);
-                    CloseSwitcher();
-                };
+                    Button btnX = new Button {
+                        Content = "✕", Width = 22, Height = 20, FontSize = 9.5,
+                        Background = WidgetCommon.GetBrush("#44EF4444"), Foreground = WidgetCommon.GetBrush("#FCA5A5"),
+                        BorderThickness = new Thickness(0), Cursor = Cursors.Hand
+                    };
+                    Grid.SetColumn(btnX, 2);
+                    rg.Children.Add(btnX);
 
-                thumbSlots.Add(new KeyValuePair<Border, long>(thumbBox, hwndTarget));
-                cards.Children.Add(card);
+                    row.Child = rg;
+                    row.MouseEnter += delegate { row.Background = WidgetCommon.GetBrush("#3338BDF8"); row.BorderBrush = WidgetCommon.GetBrush("#6638BDF8"); };
+                    row.MouseLeave += delegate { row.Background = WidgetCommon.GetBrush("#1E293B"); row.BorderBrush = WidgetCommon.GetBrush("#334155"); };
+                    row.MouseLeftButtonUp += delegate {
+                        CloseSwitcher();
+                        SystemToolsHelper.ActivateWindow(hwndTarget);
+                    };
+                    btnX.Click += delegate(object s, RoutedEventArgs e) {
+                        e.Handled = true;
+                        SystemToolsHelper.CloseWindowGracefully(hwndTarget);
+                        CloseSwitcher();
+                    };
+                    listPanel.Children.Add(row);
+                }
+                ScrollViewer sv = new ScrollViewer {
+                    MaxHeight = 420,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Content = listPanel
+                };
+                rootSw.Children.Add(sv);
+            } else {
+                // 10개 이하일 때는 실시간 DWM GPU 썸네일 카드(WrapPanel 자동 줄바꿈)
+                double swDpiX = 1.0;
+                try {
+                    PresentationSource psSw = PresentationSource.FromVisual(_win);
+                    if (psSw != null && psSw.CompositionTarget != null) {
+                        swDpiX = Math.Max(0.5, psSw.CompositionTarget.TransformToDevice.M11);
+                    }
+                } catch {}
+                double monEffW = (_mon != null && _mon.Width > 0) ? (_mon.Width / swDpiX) : 1600.0;
+                int maxCols = Math.Max(3, Math.Min(5, (int)Math.Floor((monEffW - 48.0) / 208.0)));
+                WrapPanel cards = new WrapPanel { Orientation = Orientation.Horizontal, MaxWidth = maxCols * 208.0 };
+
+                for (int i = 0; i < wins.Length; i++) {
+                    DockWindowInfo wi = wins[i];
+                    Border card = new Border {
+                        Width = 200, Background = WidgetCommon.GetBrush("#1E293B"),
+                        BorderBrush = WidgetCommon.GetBrush("#334155"), BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10), Margin = new Thickness(4), Padding = new Thickness(6),
+                        Cursor = Cursors.Hand
+                    };
+                    StackPanel sp = new StackPanel();
+                    Grid hdr = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+                    hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    TextBlock tb = new TextBlock {
+                        Text = string.IsNullOrWhiteSpace(wi.Title) ? procName : wi.Title,
+                        Foreground = WidgetCommon.GetBrush("#F1F5F9"), FontSize = 11, FontWeight = FontWeights.SemiBold,
+                        TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Button btnX = new Button {
+                        Content = "✕", Width = 20, Height = 18, FontSize = 9.5,
+                        Background = WidgetCommon.GetBrush("#44EF4444"), Foreground = WidgetCommon.GetBrush("#FCA5A5"),
+                        BorderThickness = new Thickness(0), Cursor = Cursors.Hand
+                    };
+                    Grid.SetColumn(tb, 0); Grid.SetColumn(btnX, 1);
+                    hdr.Children.Add(tb); hdr.Children.Add(btnX);
+
+                    Border thumbBox = new Border {
+                        Width = 186, Height = 108, Background = WidgetCommon.GetBrush("#0B1120"),
+                        CornerRadius = new CornerRadius(6)
+                    };
+                    sp.Children.Add(hdr);
+                    sp.Children.Add(thumbBox);
+                    card.Child = sp;
+
+                    long hwndTarget = wi.Hwnd;
+                    card.MouseLeftButtonUp += delegate {
+                        CloseSwitcher();
+                        SystemToolsHelper.ActivateWindow(hwndTarget);
+                    };
+                    btnX.Click += delegate(object s, RoutedEventArgs e) {
+                        e.Handled = true;
+                        SystemToolsHelper.CloseWindowGracefully(hwndTarget);
+                        CloseSwitcher();
+                    };
+
+                    thumbSlots.Add(new KeyValuePair<Border, long>(thumbBox, hwndTarget));
+                    cards.Children.Add(card);
+                }
+
+                rootSw.Children.Add(cards);
             }
-
-            rootSw.Children.Add(cards);
             sw.Content = rootSw;
             sw.MouseEnter += delegate { _previewCloseTimer.Stop(); _lastActiveUtc = DateTime.UtcNow; };
             sw.MouseLeave += delegate { SchedulePreviewClose(); };

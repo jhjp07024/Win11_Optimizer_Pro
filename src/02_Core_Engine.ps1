@@ -1081,7 +1081,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "8.5.0.0"
+        $data["AppVersion"]     = "8.5.1.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -2225,7 +2225,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "8.5.0.0"
+$script:AppVersion = "8.5.1.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }

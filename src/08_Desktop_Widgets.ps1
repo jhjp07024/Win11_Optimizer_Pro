@@ -1629,7 +1629,7 @@ function Show-DockWindowSwitcher {
     $thumbSlots = New-Object System.Collections.ArrayList
     $thumbIds   = New-Object System.Collections.ArrayList
 
-    foreach ($w in @($Windows | Select-Object -First 8)) {
+    foreach ($w in @($Windows | Select-Object -First 20)) {
         $card = New-Object System.Windows.Controls.Border
         $card.Width = 212
         $card.Margin = New-Object System.Windows.Thickness(4)
