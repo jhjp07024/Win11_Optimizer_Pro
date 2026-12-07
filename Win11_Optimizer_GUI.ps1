@@ -528,6 +528,10 @@ public class SystemToolsHelper {
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
 
+    private static Dictionary<long, long> _hwndFirstSeenOrder = new Dictionary<long, long>();
+    private static long _nextHwndOrder = 1;
+    private static readonly object _hwndOrderLock = new object();
+
     public static DockWindowInfo[] GetWindowsByProcessName(string procName) {
         List<DockWindowInfo> results = new List<DockWindowInfo>();
         if (string.IsNullOrEmpty(procName)) return results.ToArray();
@@ -537,27 +541,35 @@ public class SystemToolsHelper {
             bool isExplorer = (norm == "explorer");
             bool isCalc = (norm == "calc" || norm == "calculator" || norm == "calculatorapp");
 
-            Dictionary<uint, bool> targetPids = new Dictionary<uint, bool>();
+            Dictionary<uint, long> targetPidStartTicks = new Dictionary<uint, long>();
             Process[] procs = Process.GetProcessesByName(norm);
             for (int i = 0; i < procs.Length; i++) {
-                try { targetPids[(uint)procs[i].Id] = true; } catch {}
+                try {
+                    long st = 0;
+                    try { st = procs[i].StartTime.Ticks; } catch {}
+                    targetPidStartTicks[(uint)procs[i].Id] = st;
+                } catch {}
                 try { procs[i].Dispose(); } catch {}
             }
             if (isCalc) {
                 Process[] afh = Process.GetProcessesByName("ApplicationFrameHost");
                 for (int i = 0; i < afh.Length; i++) {
-                    try { targetPids[(uint)afh[i].Id] = true; } catch {}
+                    try {
+                        long st = 0;
+                        try { st = afh[i].StartTime.Ticks; } catch {}
+                        targetPidStartTicks[(uint)afh[i].Id] = st;
+                    } catch {}
                     try { afh[i].Dispose(); } catch {}
                 }
             }
-            if (targetPids.Count == 0) return results.ToArray();
+            if (targetPidStartTicks.Count == 0) return results.ToArray();
 
             EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
                 try {
                     if (!IsWindowVisible(hWnd)) return true;
                     uint pid = 0;
                     GetWindowThreadProcessId(hWnd, out pid);
-                    if (!targetPids.ContainsKey(pid)) return true;
+                    if (!targetPidStartTicks.ContainsKey(pid)) return true;
 
                     int len = GetWindowTextLength(hWnd);
                     if (len <= 0) return true;
@@ -592,6 +604,41 @@ public class SystemToolsHelper {
                 } catch {}
                 return true;
             }, IntPtr.Zero);
+
+            // Z-order(최근 클릭순) 대신 실행/생성 순서로 고정 정렬 (창을 클릭해도 썸네일 순서가 뒤바뀌지 않음)
+            if (results.Count > 1) {
+                lock (_hwndOrderLock) {
+                    List<long> unseen = new List<long>();
+                    for (int i = 0; i < results.Count; i++) {
+                        if (!_hwndFirstSeenOrder.ContainsKey(results[i].Hwnd)) {
+                            unseen.Add(results[i].Hwnd);
+                        }
+                    }
+                    if (unseen.Count > 0) {
+                        unseen.Sort();
+                        for (int i = 0; i < unseen.Count; i++) {
+                            _hwndFirstSeenOrder[unseen[i]] = _nextHwndOrder++;
+                        }
+                    }
+                    results.Sort(delegate(DockWindowInfo a, DockWindowInfo b) {
+                        long sa = 0, sb = 0;
+                        targetPidStartTicks.TryGetValue((uint)a.Pid, out sa);
+                        targetPidStartTicks.TryGetValue((uint)b.Pid, out sb);
+                        int c = sa.CompareTo(sb);
+                        if (c != 0) return c;
+                        long oa = 0, ob = 0;
+                        _hwndFirstSeenOrder.TryGetValue(a.Hwnd, out oa);
+                        _hwndFirstSeenOrder.TryGetValue(b.Hwnd, out ob);
+                        return oa.CompareTo(ob);
+                    });
+                }
+            } else if (results.Count == 1) {
+                lock (_hwndOrderLock) {
+                    if (!_hwndFirstSeenOrder.ContainsKey(results[0].Hwnd)) {
+                        _hwndFirstSeenOrder[results[0].Hwnd] = _nextHwndOrder++;
+                    }
+                }
+            }
         } catch {}
         return results.ToArray();
     }
@@ -1232,7 +1279,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows 초기 환경 최적화 (v8.5.1.0)"
+        Title="Windows 초기 환경 최적화 (v8.5.2.0)"
         Height="1040" Width="960" MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource BrushWindowBg}" Foreground="{DynamicResource BrushTextPrimary}" FontFamily="Malgun Gothic">
@@ -1814,7 +1861,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DisplayHelper').Type) {
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v8.5.1.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="Windows 초기 환경 최적화 (v8.5.2.0)" Foreground="White" FontSize="16.5" FontWeight="Bold"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveMetrics" Text="실시간 시스템 모니터 초기화 중..." Foreground="{DynamicResource BrushHeaderSubText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -3978,7 +4025,7 @@ function Get-CurrentConfigData {
     $data = [ordered]@{}
     if ($IncludeProfileMetadata) {
         $data["ProfileVersion"] = "7.1"
-        $data["AppVersion"]     = "8.5.1.0"
+        $data["AppVersion"]     = "8.5.2.0"
         $data["ExportedAt"]     = (Get-Date).ToString("o")
     }
 
@@ -5122,7 +5169,7 @@ $window.Add_PreviewKeyDown({
 # ==============================================================================
 # GitHub Releases 자동 업데이트 확인 & SHA256 검증 셀프 업그레이드 엔진
 # ==============================================================================
-$script:AppVersion = "8.5.1.0"
+$script:AppVersion = "8.5.2.0"
 $script:GitHubRepo = "jhjp07024/Win11_Optimizer_Pro"
 $TxtHeaderTitle = Get-Ctrl "TxtHeaderTitle"
 if ($null -ne $window) { $window.Title = "Windows 초기 환경 최적화 (v$($script:AppVersion))" }

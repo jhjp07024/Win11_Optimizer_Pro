@@ -525,6 +525,10 @@ public class SystemToolsHelper {
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
 
+    private static Dictionary<long, long> _hwndFirstSeenOrder = new Dictionary<long, long>();
+    private static long _nextHwndOrder = 1;
+    private static readonly object _hwndOrderLock = new object();
+
     public static DockWindowInfo[] GetWindowsByProcessName(string procName) {
         List<DockWindowInfo> results = new List<DockWindowInfo>();
         if (string.IsNullOrEmpty(procName)) return results.ToArray();
@@ -534,27 +538,35 @@ public class SystemToolsHelper {
             bool isExplorer = (norm == "explorer");
             bool isCalc = (norm == "calc" || norm == "calculator" || norm == "calculatorapp");
 
-            Dictionary<uint, bool> targetPids = new Dictionary<uint, bool>();
+            Dictionary<uint, long> targetPidStartTicks = new Dictionary<uint, long>();
             Process[] procs = Process.GetProcessesByName(norm);
             for (int i = 0; i < procs.Length; i++) {
-                try { targetPids[(uint)procs[i].Id] = true; } catch {}
+                try {
+                    long st = 0;
+                    try { st = procs[i].StartTime.Ticks; } catch {}
+                    targetPidStartTicks[(uint)procs[i].Id] = st;
+                } catch {}
                 try { procs[i].Dispose(); } catch {}
             }
             if (isCalc) {
                 Process[] afh = Process.GetProcessesByName("ApplicationFrameHost");
                 for (int i = 0; i < afh.Length; i++) {
-                    try { targetPids[(uint)afh[i].Id] = true; } catch {}
+                    try {
+                        long st = 0;
+                        try { st = afh[i].StartTime.Ticks; } catch {}
+                        targetPidStartTicks[(uint)afh[i].Id] = st;
+                    } catch {}
                     try { afh[i].Dispose(); } catch {}
                 }
             }
-            if (targetPids.Count == 0) return results.ToArray();
+            if (targetPidStartTicks.Count == 0) return results.ToArray();
 
             EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
                 try {
                     if (!IsWindowVisible(hWnd)) return true;
                     uint pid = 0;
                     GetWindowThreadProcessId(hWnd, out pid);
-                    if (!targetPids.ContainsKey(pid)) return true;
+                    if (!targetPidStartTicks.ContainsKey(pid)) return true;
 
                     int len = GetWindowTextLength(hWnd);
                     if (len <= 0) return true;
@@ -589,6 +601,41 @@ public class SystemToolsHelper {
                 } catch {}
                 return true;
             }, IntPtr.Zero);
+
+            // Z-order(최근 클릭순) 대신 실행/생성 순서로 고정 정렬 (창을 클릭해도 썸네일 순서가 뒤바뀌지 않음)
+            if (results.Count > 1) {
+                lock (_hwndOrderLock) {
+                    List<long> unseen = new List<long>();
+                    for (int i = 0; i < results.Count; i++) {
+                        if (!_hwndFirstSeenOrder.ContainsKey(results[i].Hwnd)) {
+                            unseen.Add(results[i].Hwnd);
+                        }
+                    }
+                    if (unseen.Count > 0) {
+                        unseen.Sort();
+                        for (int i = 0; i < unseen.Count; i++) {
+                            _hwndFirstSeenOrder[unseen[i]] = _nextHwndOrder++;
+                        }
+                    }
+                    results.Sort(delegate(DockWindowInfo a, DockWindowInfo b) {
+                        long sa = 0, sb = 0;
+                        targetPidStartTicks.TryGetValue((uint)a.Pid, out sa);
+                        targetPidStartTicks.TryGetValue((uint)b.Pid, out sb);
+                        int c = sa.CompareTo(sb);
+                        if (c != 0) return c;
+                        long oa = 0, ob = 0;
+                        _hwndFirstSeenOrder.TryGetValue(a.Hwnd, out oa);
+                        _hwndFirstSeenOrder.TryGetValue(b.Hwnd, out ob);
+                        return oa.CompareTo(ob);
+                    });
+                }
+            } else if (results.Count == 1) {
+                lock (_hwndOrderLock) {
+                    if (!_hwndFirstSeenOrder.ContainsKey(results[0].Hwnd)) {
+                        _hwndFirstSeenOrder[results[0].Hwnd] = _nextHwndOrder++;
+                    }
+                }
+            }
         } catch {}
         return results.ToArray();
     }

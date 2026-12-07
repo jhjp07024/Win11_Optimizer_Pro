@@ -19,7 +19,7 @@
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -SkipExe
 
   # 번들링 + 검증 + 단일 실행 파일(Win11_Optimizer_Pro.exe) 빌드
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version "8.5.1.0"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version "8.5.2.0"
   ```
 
 ## 2. v8.5 탭 구성 및 전체 기능 명세
