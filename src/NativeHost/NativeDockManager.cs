@@ -1832,6 +1832,10 @@ namespace Win11OptimizerPro {
             _lastActiveUtc = DateTime.UtcNow;
             if (!_isHidden) return;
             _isHidden = false;
+            try {
+                long dh = new WindowInteropHelper(_win).Handle.ToInt64();
+                if (dh != 0) SystemToolsHelper.EnsureWindowTopmost(dh);
+            } catch {}
             _hotZone.Visibility = Visibility.Collapsed;
             _rootStack.IsHitTestVisible = true;
             Duration dur = new Duration(TimeSpan.FromMilliseconds(180));
@@ -2374,10 +2378,17 @@ namespace Win11OptimizerPro {
             }
             if (_tickCount == 0 && !_isHidden) {
                 RefreshRunningDotsAndUnpinned();
-                // Windows Explorer가 AppBar 영역 밖으로 독을 밀어올린 경우 자동으로 최하단 재밀착
+                // Windows Explorer가 AppBar 영역 밖으로 독을 밀어올린 경우 재밀착 + 항상 최상위(HWND_TOPMOST) 유지
                 try {
                     long dh = new WindowInteropHelper(_win).Handle.ToInt64();
                     if (dh != 0) {
+                        bool anyPopup = _menuOpen || _dialogOpen || _trayOverflowActive ||
+                                        (_switcherWin != null && _switcherWin.IsVisible) ||
+                                        (_dockCalWin != null && _dockCalWin.IsVisible) ||
+                                        (_dockHudFlyout != null && _dockHudFlyout.IsVisible);
+                        if (!anyPopup) {
+                            SystemToolsHelper.EnsureWindowTopmost(dh);
+                        }
                         int[] dwr = SystemToolsHelper.GetWindowPhysicalRect(dh);
                         if (dwr != null && dwr.Length == 4) {
                             bool fb = _cfg.HideTaskbarCompletely || SystemToolsHelper.GetTaskbarAutoHide();

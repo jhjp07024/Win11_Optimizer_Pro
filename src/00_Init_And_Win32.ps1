@@ -1249,6 +1249,17 @@ public class SystemToolsHelper {
         }
     }
 
+    public static bool EnsureWindowTopmost(long hwndVal) {
+        try {
+            IntPtr hWnd = new IntPtr(hwndVal);
+            if (hWnd == IntPtr.Zero) return false;
+            // HWND_TOPMOST (-1), SWP_NOSIZE (0x0001) | SWP_NOMOVE (0x0002) | SWP_NOACTIVATE (0x0010)
+            return SetWindowPos(hWnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        } catch {
+            return false;
+        }
+    }
+
     public static bool SetWindowClickThrough(long hwndVal, bool enable) {
         try {
             IntPtr hWnd = new IntPtr(hwndVal);

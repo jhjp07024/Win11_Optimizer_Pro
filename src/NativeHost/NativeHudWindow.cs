@@ -646,10 +646,19 @@ namespace Win11OptimizerPro {
             if ((DateTime.UtcNow - _lastWeatherUtc).TotalMinutes >= 15.0) {
                 FetchWeatherAsync(false);
             }
-            if (_isCollapsed) return;
             if ((DateTime.UtcNow - _lastMetricUtc).TotalSeconds >= 1.45) {
                 _lastMetricUtc = DateTime.UtcNow;
-                UpdateMetrics();
+                // 다른 최상위 창·Win+D·시작 메뉴 이후에도 HUD가 항상 최상위(HWND_TOPMOST)를 유지하도록 포커스 비침해 재고정
+                try {
+                    bool calOpen = (_calWin != null && _calWin.IsVisible);
+                    if (!calOpen && _win != null && _win.IsVisible) {
+                        long hh = new WindowInteropHelper(_win).Handle.ToInt64();
+                        if (hh != 0) SystemToolsHelper.EnsureWindowTopmost(hh);
+                    }
+                } catch {}
+                if (!_isCollapsed) {
+                    UpdateMetrics();
+                }
             }
         }
 
