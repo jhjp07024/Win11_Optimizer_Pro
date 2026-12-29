@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.5 Pro)
+# Windows 11 초기 환경 최적화 · 드라이버 & 필수 앱 · PC 유지보수 · 백업 GUI 툴 (v8.6 Pro)
 # - 비동기 Runspace 백그라운드 실행 및 실시간 작업 중지(Cancel) 지원
 # - 작업 종료 시 Bg-RestoreButtons 이중 안전 복구(finally + DispatcherTimer) 적용
 # - optimizer_config.json 사용자 설정 저장/불러오기 & 외부 apps.json 동적 로딩 지원
@@ -640,30 +640,56 @@ public class SystemToolsHelper {
         return results.ToArray();
     }
 
+    public static string GetForegroundProcessName() {
+        try {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return "";
+            uint pid = 0;
+            GetWindowThreadProcessId(fg, out pid);
+            if (pid == 0) return "";
+            using (Process p = Process.GetProcessById((int)pid)) {
+                return (p != null && !string.IsNullOrEmpty(p.ProcessName)) ? p.ProcessName : "";
+            }
+        } catch {
+            return "";
+        }
+    }
+
     public static bool ActivateWindow(long hwndVal) {
         try {
             IntPtr hWnd = new IntPtr(hwndVal);
             if (hWnd == IntPtr.Zero) return false;
             if (IsIconic(hWnd)) {
-                ShowWindowAsync(hWnd, 9);
+                ShowWindow(hWnd, 9); // SW_RESTORE (동기 복원 후 포그라운드 전환)
             } else {
-                ShowWindowAsync(hWnd, 5);
+                ShowWindow(hWnd, 5); // SW_SHOW
             }
             IntPtr fg = GetForegroundWindow();
-            uint fgPid = 0;
-            uint fgTid = (fg != IntPtr.Zero) ? GetWindowThreadProcessId(fg, out fgPid) : 0;
+            uint fgPid = 0, tgtPid = 0;
+            uint fgTid  = (fg != IntPtr.Zero) ? GetWindowThreadProcessId(fg, out fgPid) : 0;
+            uint tgtTid = GetWindowThreadProcessId(hWnd, out tgtPid);
             uint curTid = GetCurrentThreadId();
-            bool attached = false;
+            bool attFg = false, attTgt = false;
             if (fgTid != 0 && fgTid != curTid) {
-                attached = AttachThreadInput(curTid, fgTid, true);
+                attFg = AttachThreadInput(curTid, fgTid, true);
+            }
+            if (tgtTid != 0 && tgtTid != curTid && tgtTid != fgTid) {
+                attTgt = AttachThreadInput(curTid, tgtTid, true);
             }
             try {
+                // HWND_TOP (0), SWP_NOMOVE | SWP_NOSIZE
+                SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002);
                 BringWindowToTop(hWnd);
-                SetForegroundWindow(hWnd);
-            } finally {
-                if (attached) {
-                    AttachThreadInput(curTid, fgTid, false);
+                bool ok = SetForegroundWindow(hWnd);
+                if (!ok) {
+                    // Windows 11 포그라운드 잠금 우회: Alt 키 탭 후 재시도
+                    keybd_event(0x12, 0, 0, UIntPtr.Zero); // VK_MENU down
+                    keybd_event(0x12, 0, 2, UIntPtr.Zero); // VK_MENU up
+                    SetForegroundWindow(hWnd);
                 }
+            } finally {
+                if (attTgt) AttachThreadInput(curTid, tgtTid, false);
+                if (attFg)  AttachThreadInput(curTid, fgTid, false);
             }
             return true;
         } catch {

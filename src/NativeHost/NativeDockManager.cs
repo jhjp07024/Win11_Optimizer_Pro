@@ -144,6 +144,11 @@ namespace Win11OptimizerPro {
         public DockItemData Item;
         public string ProcName;
         public int WinCount;
+        public int LastWinCount;
+        public string LastTitleSig;
+        public string LastBadge;
+        public bool IsFlashing;
+        public Button Btn;
         public Ellipse Dot;
         public ProgressBar ProgressBar;
         public TextBlock ProgressBadge;
@@ -194,6 +199,9 @@ namespace Win11OptimizerPro {
 
         private List<DockItemData> _items = new List<DockItemData>();
         private readonly List<DockSlotRef> _slotRefs = new List<DockSlotRef>();
+        private readonly Dictionary<string, string> _unpinnedTitleCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Button> _unpinnedBtnMap = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _flashingUnpinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private DockSettingsData _cfg = new DockSettingsData();
 
         private bool _isHidden;
@@ -768,6 +776,32 @@ namespace Win11OptimizerPro {
             tr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(ty, dur) { EasingFunction = ease });
         }
 
+        private static void SetButtonFlash(Button btn, bool enable, string normalBgHex, string normalBorderHex) {
+            if (btn == null) return;
+            try {
+                if (enable) {
+                    SolidColorBrush bg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(normalBgHex));
+                    SolidColorBrush bd = new SolidColorBrush((Color)ColorConverter.ConvertFromString(normalBorderHex));
+                    btn.Background = bg;
+                    btn.BorderBrush = bd;
+                    Duration dur = new Duration(TimeSpan.FromMilliseconds(620));
+                    ColorAnimation bgAnim = new ColorAnimation((Color)ColorConverter.ConvertFromString("#CCEA580C"), dur) {
+                        AutoReverse = true,
+                        RepeatBehavior = RepeatBehavior.Forever
+                    };
+                    ColorAnimation bdAnim = new ColorAnimation((Color)ColorConverter.ConvertFromString("#FFFBBF24"), dur) {
+                        AutoReverse = true,
+                        RepeatBehavior = RepeatBehavior.Forever
+                    };
+                    bg.BeginAnimation(SolidColorBrush.ColorProperty, bgAnim);
+                    bd.BeginAnimation(SolidColorBrush.ColorProperty, bdAnim);
+                } else {
+                    btn.Background = WidgetCommon.GetBrush(normalBgHex);
+                    btn.BorderBrush = WidgetCommon.GetBrush(normalBorderHex);
+                }
+            } catch {}
+        }
+
         private static void AnimateBounce(TranslateTransform tr) {
             try {
                 DoubleAnimation up = new DoubleAnimation(-15.0, new Duration(TimeSpan.FromMilliseconds(120))) {
@@ -875,7 +909,7 @@ namespace Win11OptimizerPro {
                 slot.Children.Add(btn);
                 slot.Children.Add(dot);
 
-                DockSlotRef sref = new DockSlotRef { Item = item, ProcName = procName, Dot = dot, ProgressBar = pBar, ProgressBadge = pBadge, StatusNote = "", Anchor = slot };
+                DockSlotRef sref = new DockSlotRef { Item = item, ProcName = procName, Btn = btn, Dot = dot, ProgressBar = pBar, ProgressBadge = pBadge, StatusNote = "", LastTitleSig = "", LastBadge = "", Anchor = slot };
                 _slotRefs.Add(sref);
 
                 slot.MouseEnter += delegate {
@@ -897,7 +931,13 @@ namespace Win11OptimizerPro {
 
                 btn.Click += delegate {
                     AnimateBounce(tr);
+                    _previewHoverTimer.Stop();
                     CloseSwitcher();
+                    if (sref.IsFlashing) {
+                        sref.IsFlashing = false;
+                        SetButtonFlash(btn, false, "#33334155", "#4464748B");
+                        sref.Dot.Fill = WidgetCommon.GetBrush("#34D399");
+                    }
                     if (!string.IsNullOrEmpty(procName)) {
                         DockWindowInfo[] wins = SystemToolsHelper.GetWindowsByProcessName(procName);
                         if (wins != null && wins.Length == 1) {
@@ -983,6 +1023,7 @@ namespace Win11OptimizerPro {
         private void RefreshRunningDotsAndUnpinned() {
             string crDlNote, ffDlNote;
             CheckActiveDownloads(out crDlNote, out ffDlNote);
+            string fgProc = (SystemToolsHelper.GetForegroundProcessName() ?? "").Trim().ToLowerInvariant();
 
             HashSet<string> pinnedProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (DockSlotRef sr in _slotRefs) {
@@ -1004,6 +1045,7 @@ namespace Win11OptimizerPro {
 
                 // 진행률 / 다운로드 / 메신저 알림 배지 업데이트
                 string pl = (sr.ProcName ?? "").ToLowerInvariant();
+                bool isFg = (!string.IsNullOrEmpty(pl) && pl == fgProc);
                 int pct = -1; bool indet = false; string note = "";
                 bool hasProg = (cnt > 0) && TryExtractWindowProgress(wins, pl, out pct, out indet, out note);
                 if (!hasProg && cnt > 0) {
@@ -1015,20 +1057,45 @@ namespace Win11OptimizerPro {
                     }
                 }
                 string unreadBadge = "";
-                if (!hasProg && cnt > 0 && wins != null) {
+                System.Text.StringBuilder titleSigSb = new System.Text.StringBuilder();
+                if (cnt > 0 && wins != null) {
                     bool isMsgApp = (pl.Contains("kakao") || pl.Contains("discord") || pl.Contains("slack") ||
                                      pl.Contains("teams") || pl.Contains("telegram") || pl.Contains("line") ||
                                      pl.Contains("outlook") || pl.Contains("thunderbird"));
-                    if (isMsgApp) {
-                        foreach (DockWindowInfo w in wins) {
-                            if (w == null || string.IsNullOrWhiteSpace(w.Title)) continue;
+                    foreach (DockWindowInfo w in wins) {
+                        if (w == null || string.IsNullOrWhiteSpace(w.Title)) continue;
+                        titleSigSb.Append(w.Title).Append('|');
+                        if (!hasProg && isMsgApp && string.IsNullOrEmpty(unreadBadge)) {
                             System.Text.RegularExpressions.Match um = System.Text.RegularExpressions.Regex.Match(w.Title, @"[\(\[](\d{1,3})[\)\]]");
-                            if (um.Success) { unreadBadge = um.Groups[1].Value; break; }
-                            if (w.Title.Contains("•") || w.Title.EndsWith("*")) { unreadBadge = "●"; break; }
+                            if (um.Success) { unreadBadge = um.Groups[1].Value; }
+                            else if (w.Title.Contains("•") || w.Title.EndsWith("*")) { unreadBadge = "●"; }
                         }
                     }
                 }
-                sr.StatusNote = hasProg ? note : (!string.IsNullOrEmpty(unreadBadge) ? ("새 알림 (" + unreadBadge + ")") : "");
+                string curTitleSig = titleSigSb.ToString();
+
+                // 백그라운드 프로그램 변경사항(제목 변경 · 새 창/대화상자 · 새 알림 배지) 감지 시 깜박임 이펙트 시작
+                if (cnt == 0 || isFg) {
+                    if (sr.IsFlashing) {
+                        sr.IsFlashing = false;
+                        SetButtonFlash(sr.Btn, false, "#33334155", "#4464748B");
+                        sr.Dot.Fill = WidgetCommon.GetBrush("#34D399");
+                    }
+                } else {
+                    bool titleChanged = (!string.IsNullOrEmpty(sr.LastTitleSig) && !string.IsNullOrEmpty(curTitleSig) && curTitleSig != sr.LastTitleSig);
+                    bool countIncreased = (sr.LastWinCount > 0 && cnt > sr.LastWinCount);
+                    bool badgeChanged = (!string.IsNullOrEmpty(unreadBadge) && unreadBadge != sr.LastBadge);
+                    if ((titleChanged || countIncreased || badgeChanged) && !sr.IsFlashing) {
+                        sr.IsFlashing = true;
+                        SetButtonFlash(sr.Btn, true, "#33334155", "#4464748B");
+                        sr.Dot.Fill = WidgetCommon.GetBrush("#FB923C");
+                    }
+                }
+                sr.LastWinCount = cnt;
+                sr.LastTitleSig = curTitleSig;
+                sr.LastBadge = unreadBadge;
+
+                sr.StatusNote = hasProg ? note : (!string.IsNullOrEmpty(unreadBadge) ? ("새 알림 (" + unreadBadge + ")") : (sr.IsFlashing ? "변경 알림" : ""));
                 if (sr.ProgressBar != null) {
                     if (hasProg) {
                         sr.ProgressBar.Visibility = Visibility.Visible;
@@ -1065,6 +1132,33 @@ namespace Win11OptimizerPro {
                     if (app.ProcName.Equals("Win11_Optimizer_Pro", StringComparison.OrdinalIgnoreCase)) continue;
                     unpinned.Add(app);
                     sig.Append(app.ProcName).Append(':').Append(app.WindowCount).Append('|');
+
+                    // 미고정 실행 앱도 백그라운드 변경사항 감지 시 깜박임 알림 적용
+                    string upl = app.ProcName.ToLowerInvariant();
+                    bool uFg = (upl == fgProc);
+                    DockWindowInfo[] uWins = SystemToolsHelper.GetWindowsByProcessName(app.ProcName);
+                    System.Text.StringBuilder uSb = new System.Text.StringBuilder();
+                    if (uWins != null) {
+                        foreach (DockWindowInfo uw in uWins) {
+                            if (uw != null && !string.IsNullOrWhiteSpace(uw.Title)) uSb.Append(uw.Title).Append('|');
+                        }
+                    }
+                    string uCurTitle = uSb.ToString();
+                    string uPrevTitle;
+                    bool hasPrev = _unpinnedTitleCache.TryGetValue(app.ProcName, out uPrevTitle);
+                    _unpinnedTitleCache[app.ProcName] = uCurTitle;
+
+                    Button existingBtn;
+                    _unpinnedBtnMap.TryGetValue(app.ProcName, out existingBtn);
+                    if (uFg) {
+                        if (_flashingUnpinned.Remove(app.ProcName) && existingBtn != null) {
+                            SetButtonFlash(existingBtn, false, "#2838BDF8", "#4438BDF8");
+                        }
+                    } else if (hasPrev && !string.IsNullOrEmpty(uPrevTitle) && !string.IsNullOrEmpty(uCurTitle) && uCurTitle != uPrevTitle) {
+                        if (_flashingUnpinned.Add(app.ProcName) && existingBtn != null) {
+                            SetButtonFlash(existingBtn, true, "#2838BDF8", "#4438BDF8");
+                        }
+                    }
                 }
             }
 
@@ -1073,6 +1167,7 @@ namespace Win11OptimizerPro {
             _lastRunningSig = newSig;
 
             _runningPanel.Children.Clear();
+            _unpinnedBtnMap.Clear();
             _sepRunning.Visibility = (unpinned.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
 
             foreach (DockRunningApp app in unpinned) {
@@ -1099,6 +1194,10 @@ namespace Win11OptimizerPro {
                     RenderTransformOrigin = new Point(0.5, 0.9),
                     RenderTransform = tg
                 };
+                _unpinnedBtnMap[localApp.ProcName] = btn;
+                if (_flashingUnpinned.Contains(localApp.ProcName)) {
+                    SetButtonFlash(btn, true, "#2838BDF8", "#4438BDF8");
+                }
 
                 ImageSource ico = WidgetCommon.GetWpfIconFromPath(localApp.ExePath);
                 if (ico != null) {
@@ -1120,7 +1219,7 @@ namespace Win11OptimizerPro {
                 slot.MouseEnter += delegate {
                     _lastActiveUtc = DateTime.UtcNow;
                     AnimateZoom(sc, tr, 1.26, -9.0);
-                    _hoverName.Text = localApp.ProcName;
+                    _hoverName.Text = _flashingUnpinned.Contains(localApp.ProcName) ? (localApp.ProcName + "  ·  변경 알림") : localApp.ProcName;
                     _hoverPill.Opacity = 1.0;
                     SchedulePreview(slot, pseudoItem, localApp.ProcName);
                 };
@@ -1131,7 +1230,11 @@ namespace Win11OptimizerPro {
                 };
                 btn.Click += delegate {
                     AnimateBounce(tr);
+                    _previewHoverTimer.Stop();
                     CloseSwitcher();
+                    if (_flashingUnpinned.Remove(localApp.ProcName)) {
+                        SetButtonFlash(btn, false, "#2838BDF8", "#4438BDF8");
+                    }
                     DockWindowInfo[] wins = SystemToolsHelper.GetWindowsByProcessName(localApp.ProcName);
                     if (wins != null && wins.Length == 1) {
                         SystemToolsHelper.ActivateWindow(wins[0].Hwnd);
